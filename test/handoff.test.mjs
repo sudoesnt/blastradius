@@ -454,6 +454,12 @@ test('single-finding fix handoffs stay ask-first, neutralise </finding>, and lin
   assert.equal(listed.kind, 'fix');
   assert.deepEqual(listed.fixes, { handoffId: check.id, attentionIndex: 0, findingTitle: 'Stale token in .npmrc' });
 
+  // Cancelling a pending handoff clears it from listHandoffs and rejects cancelling finished ones.
+  assert.equal((await post('/api/handoff/cancel', { id: res.json.id }, { origin: 'http://evil.example' })).status, 403);
+  assert.equal((await post('/api/handoff/cancel', { id: res.json.id })).status, 200);
+  assert.equal((await listHandoffs()).some((h) => h.id === res.json.id), false, 'cancelled pending handoff stops showing as in flight');
+  assert.equal((await post('/api/handoff/cancel', { id: check.id })).status, 409, 'cannot cancel a handoff that already has a receipt');
+
   // buildFixPrompt direct check + createFixHandoff without launch.
   const direct = await createFixHandoff({
     sourceHandoff: { id: check.id, incidentId: incident.id, incidentTitle: incident.title },

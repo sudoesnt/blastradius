@@ -664,7 +664,8 @@ button:disabled, select:disabled, input:disabled, textarea:disabled { opacity: 0
 .receipt-tone-ok { border-left-color: var(--green); }
 .receipt-tone-turn { border-left-color: var(--amber); }
 .receipt-tone-attention { border-left-color: var(--red); }
-.receipt-waiting { display: flex; align-items: center; gap: 8px; color: var(--text-dim); }
+.receipt-waiting { display: flex; align-items: center; gap: 8px; color: var(--text-dim); flex-wrap: wrap; }
+.receipt-waiting-text { flex: 1; min-width: 180px; }
 .receipt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .receipt-headline { font-size: 14px; font-weight: 700; color: #f8fafc; }
 .receipt-tone-ok .receipt-headline { color: var(--green); }

@@ -408,28 +408,48 @@ export function sanitizeReceipt(raw, id, { platform = process.platform } = {}) {
   };
 }
 
-/** Handoffs for the dashboard: metadata plus a sanitised receipt, newest first. */
+/** Handoffs for the dashboard: metadata plus a sanitised receipt, newest first. Cancelled pending handoffs are omitted. */
 export async function listHandoffs({ platform = process.platform } = {}) {
-  return (await loadHandoffs()).map(({ meta, receipt, receiptAt }) => ({
-    id: meta.id,
-    incidentId: oneLine(meta.incidentId, 40),
-    incidentTitle: oneLine(meta.incidentTitle, 140),
-    kind: meta.kind === 'fix' ? 'fix' : 'check',
-    fixes: meta.kind === 'fix' && meta.fixes && typeof meta.fixes === 'object'
-      ? {
-          handoffId: oneLine(meta.fixes.handoffId, 20),
-          attentionIndex: Number.isInteger(meta.fixes.attentionIndex) ? meta.fixes.attentionIndex : -1,
-          findingTitle: oneLine(meta.fixes.findingTitle, 120)
-        }
-      : null,
-    agent: oneLine(meta.agent, 20),
-    agentLabel: oneLine(meta.agentLabel, 40),
-    playbooks: (Array.isArray(meta.playbooks) ? meta.playbooks : []).map((p) => oneLine(p, 40)),
-    createdAt: meta.createdAt,
-    launched: Boolean(meta.launched),
-    receipt: sanitizeReceipt(receipt, meta.id, { platform }),
-    receiptAt: receipt ? receiptAt : null
-  }));
+  return (await loadHandoffs())
+    .filter(({ meta, receipt }) => !(meta.cancelled && !receipt))
+    .map(({ meta, receipt, receiptAt }) => ({
+      id: meta.id,
+      incidentId: oneLine(meta.incidentId, 40),
+      incidentTitle: oneLine(meta.incidentTitle, 140),
+      kind: meta.kind === 'fix' ? 'fix' : 'check',
+      fixes: meta.kind === 'fix' && meta.fixes && typeof meta.fixes === 'object'
+        ? {
+            handoffId: oneLine(meta.fixes.handoffId, 20),
+            attentionIndex: Number.isInteger(meta.fixes.attentionIndex) ? meta.fixes.attentionIndex : -1,
+            findingTitle: oneLine(meta.fixes.findingTitle, 120)
+          }
+        : null,
+      agent: oneLine(meta.agent, 20),
+      agentLabel: oneLine(meta.agentLabel, 40),
+      playbooks: (Array.isArray(meta.playbooks) ? meta.playbooks : []).map((p) => oneLine(p, 40)),
+      createdAt: meta.createdAt,
+      launched: Boolean(meta.launched),
+      receipt: sanitizeReceipt(receipt, meta.id, { platform }),
+      receiptAt: receipt ? receiptAt : null
+    }));
+}
+
+/** Mark a pending handoff as cancelled so the dashboard stops waiting on it (keeps the folder for audit). */
+export async function cancelHandoff(id) {
+  const entry = (await loadHandoffs()).find(({ meta }) => meta.id === id);
+  if (!entry) {
+    const err = new Error('Unknown handoff');
+    err.status = 404;
+    throw err;
+  }
+  if (entry.receipt) {
+    const err = new Error('This handoff already finished');
+    err.status = 409;
+    throw err;
+  }
+  const updated = { ...entry.meta, cancelled: true, cancelledAt: new Date().toISOString() };
+  await saveHandoffFiles(id, { 'handoff.json': JSON.stringify(updated, null, 2) });
+  return { cancelled: true, id };
 }
 
 /**
@@ -499,7 +519,7 @@ export function launchPlan({ agentPath, agentArgs = [], promptPath, summaryPath 
     summaryPath ? `cat -- ${sq(summaryPath)}` : `printf '%s\\n' '  The agent looks first and asks before it changes anything.'`,
     ...closing.map((l) => `printf '%s\\n' ${sq(l)}`),
     `printf '%s' ${sq(waitText)}`,
-    'read -r _',
+    'read -r _ || exit 0',
     `exec ${[agentPath, ...agentArgs, ask].map(sq).join(' ')}`,
     ''
   ].join('\n');
