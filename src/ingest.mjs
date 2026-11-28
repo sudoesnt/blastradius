@@ -96,9 +96,10 @@ const ALWAYS_SIGNAL_TYPES = new Set(['cisa-kev', 'github-advisories', 'ransomwar
 const SOCIAL_TYPES = new Set(['social-rss', 'bluesky', 'x-api']);
 
 export function isSignalItem(item, source) {
-  const combined = `${item.title} ${item.summary}`;
+  if (ALWAYS_SIGNAL_TYPES.has(source.type)) return true;
   if (NOISE_TITLE_PATTERNS.some((re) => re.test(item.title))) return false;
-  if (ALWAYS_SIGNAL_TYPES.has(source.type) || source.alwaysSignal) return true;
+  if (source.alwaysSignal) return true;
+  const combined = `${item.title} ${item.summary}`;
   if (SOCIAL_TYPES.has(source.type) && combined.length < 45) return false;
   return SIGNAL_PATTERNS.some((re) => re.test(combined));
 }

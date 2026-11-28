@@ -99,7 +99,7 @@ async function runAnthropicApi(systemPrompt, userPayload) {
 }
 
 async function runGeminiApi(systemPrompt, userPayload) {
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const res = await fetch(url, {
     method: 'POST',
@@ -107,12 +107,18 @@ async function runGeminiApi(systemPrompt, userPayload) {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: userPayload }] }],
-      generationConfig: { responseMimeType: 'application/json' }
+      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 16384 }
     })
   });
   if (!res.ok) throw new Error(`Gemini API HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = await res.json();
-  return data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n') || '';
+  if (data.promptFeedback?.blockReason) throw new Error(`Gemini API blocked the request (${data.promptFeedback.blockReason})`);
+  const candidate = data.candidates?.[0];
+  if (candidate?.finishReason === 'MAX_TOKENS') throw new Error('Gemini API response was cut off at maxOutputTokens');
+  if (['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII'].includes(candidate?.finishReason)) {
+    throw new Error(`Gemini API declined the request (${candidate.finishReason})`);
+  }
+  return candidate?.content?.parts?.map((p) => p.text || '').join('\n') || '';
 }
 
 async function runOpenAiApi(systemPrompt, userPayload) {
@@ -120,13 +126,19 @@ async function runOpenAiApi(systemPrompt, userPayload) {
     method: 'POST',
     headers: { 'content-type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: JSON.stringify({
-      model: process.env.OPENAI_MODEL || 'gpt-4.1',
+      model: process.env.OPENAI_MODEL || 'gpt-5.2',
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPayload }]
     })
   });
   if (!res.ok) throw new Error(`OpenAI API HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  return (await res.json()).choices?.[0]?.message?.content || '';
+  const data = await res.json();
+  const choice = data.choices?.[0];
+  if (choice?.message?.refusal || choice?.finish_reason === 'content_filter') {
+    throw new Error(`OpenAI API declined the request (${choice.message?.refusal || 'content_filter'})`);
+  }
+  if (choice?.finish_reason === 'length') throw new Error('OpenAI API response was cut off at max tokens');
+  return choice?.message?.content || '';
 }
 
 export async function callModel(engine, systemPrompt, userPayload, { timeoutMs = 240000 } = {}) {
