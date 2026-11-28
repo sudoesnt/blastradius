@@ -38,7 +38,7 @@ async function readJson(file, fallback) {
 // Write to a temp file then rename, so a crash or a concurrent reader never sees a half-written file.
 export async function writeJsonAtomic(file, obj) {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${file}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(obj, null, 2), 'utf8');
   await fs.rename(tmp, file);
 }

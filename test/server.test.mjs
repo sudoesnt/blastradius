@@ -59,6 +59,19 @@ test('accepts a same-origin JSON state update', async () => {
   assert.equal(JSON.parse(r.body).checkedActions['a::b'], true);
 });
 
+test('concurrent state updates do not collide or drop ticks', async () => {
+  const keys = Array.from({ length: 10 }, (_, i) => `inc-${i}::check-${i}`);
+  const replies = await Promise.all(keys.map((k) => request({
+    method: 'POST', pathName: '/api/state',
+    headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}` },
+    body: JSON.stringify({ checkedActions: { [k]: true } })
+  })));
+  assert.ok(replies.every((r) => r.status === 200), 'every concurrent write succeeds');
+  const final = await request({ pathName: '/api/state' });
+  const saved = JSON.parse(final.body).checkedActions;
+  for (const k of keys) assert.equal(saved[k], true, `key ${k} must survive concurrent writes`);
+});
+
 test('rejects oversized and malformed bodies', async () => {
   const big = await request({ method: 'POST', pathName: '/api/state', headers: { 'content-type': 'application/json' }, body: `{"x":"${'a'.repeat(70000)}"}` });
   assert.equal(big.status, 413);

@@ -601,10 +601,8 @@ function renderLockdownChecklist() {
     return;
   }
 
-  const shown = items;
-  const held = 0;
   let done = 0;
-  const html = shown.map((item) => {
+  const html = items.map((item) => {
     const k = actionKey(item.incidentId, item.action);
     const checked = Boolean(state.checkedActions[k]);
     if (checked) done++;
@@ -618,11 +616,8 @@ function renderLockdownChecklist() {
       </label>`;
   }).join('');
 
-  els.checklistProgress.textContent = `${done}/${shown.length} done`;
-  const heldHtml = held
-    ? `<button class="tucked-bar tucked-side" data-show-scope="all"><span><strong>${held} more</strong> from medium and low items</span><span class="tucked-go">Show</span></button>`
-    : '';
-  els.lockdownList.innerHTML = needListHtml() + (html || (held ? '' : '<div class="mono-dim">Nothing critical or high to check.</div>')) + heldHtml;
+  els.checklistProgress.textContent = `${done}/${items.length} done`;
+  els.lockdownList.innerHTML = needListHtml() + (html || '<div class="mono-dim">Nothing critical or high to check.</div>');
   wireCopyButtons(els.lockdownList);
   els.lockdownList.querySelectorAll('input[data-action-key]').forEach((cb) => {
     cb.addEventListener('change', (e) => toggleAction(cb.dataset.actionKey, e.target.checked));
@@ -778,8 +773,19 @@ function currentAgent() {
 // Text from a receipt, escaped, with browser pages and web links made easy to spot. Web links become real links;
 // browser-internal pages (chrome://..., about:...) cannot be linked from a web page, so they are shown as code.
 function richText(text) {
-  return esc(text).replace(/\b(https?:\/\/[^\s&<)]+[^\s&<).,;:]|(?:chrome|edge|brave|about):[\w\-./#?=]+)/gi, (m) =>
-    (/^https?:/i.test(m) ? `<a href="${m}" target="_blank" rel="noopener noreferrer">${m}</a>` : `<code class="where-chip">${m}</code>`));
+  const raw = String(text ?? '');
+  const re = /\b(https?:\/\/[^\s<>()"]+[^\s<>()".,;:]|(?:chrome|edge|brave|about):[\w\-./#?=]+)/gi;
+  let out = '';
+  let last = 0;
+  for (const m of raw.matchAll(re)) {
+    out += esc(raw.slice(last, m.index));
+    const hit = m[0];
+    out += /^https?:/i.test(hit)
+      ? `<a href="${esc(hit)}" target="_blank" rel="noopener noreferrer">${esc(hit)}</a>`
+      : `<code class="where-chip">${esc(hit)}</code>`;
+    last = m.index + hit.length;
+  }
+  return out + esc(raw.slice(last));
 }
 
 const turnKey = (handoffId, i) => `turn::${handoffId}::${i}`;
@@ -850,12 +856,6 @@ function receiptLine(h) {
             ${a.detail ? `<p>${richText(a.detail)}</p>` : ''}
             ${a.where ? `<p class="finding-where">Where: ${esc(a.where)}</p>` : ''}
           </details>`).join('')}
-      </div>` : '';
-
-  const changesHtml = r.changes.length ? `
-      <div class="receipt-section">
-        <div class="receipt-h"><span>Changed</span><span class="receipt-count">${r.changes.length}</span></div>
-        <ul class="fine-list">${r.changes.map((c) => `<li>${richText(c.what)}${c.approvedByPerson ? ' <span class="receipt-count">you approved</span>' : ''}</li>`).join('')}</ul>
       </div>` : '';
 
   const fineHtml = r.lookedFine.length ? `
@@ -1011,10 +1011,10 @@ async function refreshHandoffs() {
     const before = JSON.stringify(state.handoffs);
     state.handoffs = handoffs || [];
 
-    // A receipt that came back clean or fixed ticks that incident's boxes, once per receipt.
+    // A receipt that came back clean or fixed with nothing left for the person ticks that incident's boxes, once per receipt.
     const applied = appliedReceipts();
     for (const h of state.handoffs) {
-      if (!h.receipt || applied[h.id] || !['clean', 'fixed'].includes(h.receipt.result)) continue;
+      if (!h.receipt || applied[h.id] || !['clean', 'fixed'].includes(h.receipt.result) || h.receipt.yourTurn.length) continue;
       applied[h.id] = true;
       const inc = (state.digest?.incidents || []).find((i) => i.id === h.incidentId);
       for (const act of inc?.lockItDown || []) {
@@ -1238,6 +1238,20 @@ els.saveProfileBtn.addEventListener('click', async () => {
 await Promise.all([loadPresetsAndProfile(), loadState(), loadAgentsAndHandoffs()]);
 await loadDigest(168);
 if (!STATIC && state.handoffs.some((h) => !h.receipt)) startHandoffPolling();
+if (!STATIC) {
+  try {
+    const { activeJob } = await fetchJson('/api/status');
+    if (activeJob?.running) {
+      els.refreshBtn.disabled = true;
+      els.applyRoleBtn.disabled = true;
+      els.jobBanner.classList.remove('hidden');
+      els.jobLogText.textContent = activeJob.logs?.[activeJob.logs.length - 1] || 'Refreshing threat feeds...';
+      pollRefreshStatus();
+    }
+  } catch {
+    // status check is best-effort on load
+  }
+}
 
 if (STATIC) {
   // Read-only: nothing here can start a run or change a profile.

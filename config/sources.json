@@ -383,13 +383,13 @@
     {
       "id": "hn-security",
       "name": "Hacker News (Security Signal)",
-      "url": "https://hnrss.org/newest?q=breach+OR+CVE+OR+%22zero-day%22+OR+%22supply+chain%22+OR+vulnerability+OR+exploit&points=35&count=50",
-      "type": "rss",
+      "url": "https://hn.algolia.com/api/v1/search_by_date?tags=story&numericFilters=points%3E=35&hitsPerPage=200",
+      "type": "hn-algolia",
       "tier": 2,
       "category": "social",
       "weight": 6,
       "enabled": true,
-      "description": "Hacker News stories with 35+ points matching security keywords (via hnrss.org)."
+      "description": "Recent Hacker News stories with 35+ points (via official HN Algolia API), filtered for security signal."
     },
     {
       "id": "x-twitter-api",

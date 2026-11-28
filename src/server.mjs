@@ -101,6 +101,7 @@ const boolMap = (obj) =>
   Object.fromEntries(Object.entries(obj && typeof obj === 'object' ? obj : {}).slice(0, 500).map(([k, v]) => [text(k, 200), Boolean(v)]));
 
 let activeJob = null;
+let stateWrite = Promise.resolve();
 
 export function startServer(port = Number(process.env.PORT || 3377)) {
   const server = http.createServer(async (req, res) => {
@@ -173,11 +174,13 @@ export function startServer(port = Number(process.env.PORT || 3377)) {
 
       if (p === '/api/state' && req.method === 'POST') {
         const body = await readBodyJson(req);
-        const current = await loadChecklistState();
-        const saved = await saveChecklistState({
-          checkedActions: { ...current.checkedActions, ...boolMap(body.checkedActions) },
-          dismissedIncidents: { ...current.dismissedIncidents, ...boolMap(body.dismissedIncidents) }
-        });
+        const saved = await (stateWrite = stateWrite.catch(() => {}).then(async () => {
+          const current = await loadChecklistState();
+          return saveChecklistState({
+            checkedActions: { ...current.checkedActions, ...boolMap(body.checkedActions) },
+            dismissedIncidents: { ...current.dismissedIncidents, ...boolMap(body.dismissedIncidents) }
+          });
+        }));
         return sendJson(res, 200, saved);
       }
 
@@ -236,7 +239,8 @@ export function startServer(port = Number(process.env.PORT || 3377)) {
       if (p === '/api/export/markdown' && req.method === 'GET') {
         const digest = await loadLatestDigest(hoursParam ? Number(hoursParam) : null);
         if (!digest) return sendJson(res, 404, { error: 'No digest available for this window' });
-        const fname = `blastradius-${Number(digest.hours)}h-${String(digest.generatedAt).slice(0, 10)}.md`;
+        const day = /^\d{4}-\d{2}-\d{2}/.exec(String(digest.generatedAt || ''))?.[0] || 'export';
+        const fname = `blastradius-${Number(digest.hours)}h-${day}.md`;
         res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename="${fname}"` });
         return res.end(renderMarkdownDigest(digest));
       }
