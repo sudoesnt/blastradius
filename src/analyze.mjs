@@ -98,7 +98,7 @@ Return exactly one entry per input cluster.`;
 
 // Prevent untrusted feed text from breaking out of XML-style data wrappers while keeping valid JSON.
 const safeTagJson = (value, tag) =>
-  JSON.stringify(value, null, 1).replace(new RegExp(`</${tag}>`, 'gi'), `<\\/${tag}>`);
+  JSON.stringify(value, null, 1).replace(new RegExp(`</(${tag})>`, 'gi'), '<\\/$1>');
 
 function buildBatchPayload(clusters, hours, inventoryById) {
   const compact = clusters.map((c) => {

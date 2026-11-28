@@ -42,7 +42,7 @@ export async function listAgents() {
 // terminal obeys escape codes (clear the screen, rewrite earlier lines, change the window title).
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 const oneLine = (s, max = 400) => String(s ?? '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-const bgLine = (s, max = 400) => oneLine(s, max).replace(/<\/background>/gi, '<\\/background>');
+const bgLine = (s, max = 400) => oneLine(s, max).replace(/<\/(background)>/gi, '<\\/$1>');
 const bullets = (list) => list.map((s) => `- ${oneLine(s, 900)}`).join('\n');
 const bgBullets = (list) => list.map((s) => `- ${bgLine(s, 900)}`).join('\n');
 const numbered = (list) => list.map((s, i) => `${i + 1}. ${oneLine(s, 900)}`).join('\n');
