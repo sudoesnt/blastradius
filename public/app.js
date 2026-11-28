@@ -9,12 +9,14 @@ const state = {
   bucketFilter: 'ALL',
   search: '',
   expandedIds: new Set(),
+  openFindings: new Set(),
   checkedActions: {},
   pollTimer: null,
   agents: [],
   agentId: null,
   handoffs: [],
   handoffNotes: {},
+  fixNotes: {},
   shownPrompts: {},
   playbooks: [],
   staticPrompts: {},
@@ -577,6 +579,7 @@ function renderIncidents() {
   });
 
   wireCopyButtons(els.incidentList);
+  wireRemediationActions(els.incidentList);
   els.incidentList.querySelectorAll('[data-handoff]').forEach((btn) => {
     btn.addEventListener('click', () => handOff(btn.dataset.handoff, btn.dataset.launch === '1'));
   });
@@ -598,6 +601,7 @@ function renderLockdownChecklist() {
       cb.addEventListener('change', (e) => toggleAction(cb.dataset.actionKey, e.target.checked));
     });
     wireCopyButtons(els.lockdownList);
+    wireRemediationActions(els.lockdownList);
     return;
   }
 
@@ -619,6 +623,7 @@ function renderLockdownChecklist() {
   els.checklistProgress.textContent = `${done}/${items.length} done`;
   els.lockdownList.innerHTML = needListHtml() + (html || '<div class="mono-dim">Nothing critical or high to check.</div>');
   wireCopyButtons(els.lockdownList);
+  wireRemediationActions(els.lockdownList);
   els.lockdownList.querySelectorAll('input[data-action-key]').forEach((cb) => {
     cb.addEventListener('change', (e) => toggleAction(cb.dataset.actionKey, e.target.checked));
   });
@@ -789,13 +794,15 @@ function richText(text) {
 }
 
 const turnKey = (handoffId, i) => `turn::${handoffId}::${i}`;
+const keepKey = (handoffId, i) => `keep::${handoffId}::${i}`;
+const findingKey = (handoffId, i) => `${handoffId}::${i}`;
 
 // Steps the agent left for the person, across every receipt for incidents in this digest.
 function openTurns() {
   const out = [];
   const seen = new Set();
   for (const h of state.handoffs) {
-    if (!h.receipt || seen.has(h.incidentId)) continue;
+    if (h.kind === 'fix' || !h.receipt || seen.has(h.incidentId)) continue;
     seen.add(h.incidentId);
     const inc = (state.digest?.incidents || []).find((i) => i.id === h.incidentId);
     if (!inc) continue;
@@ -810,6 +817,23 @@ function openButton(open) {
   return `<button class="turn-open" data-copy="${esc(open)}" title="Browsers do not allow links to this kind of page. Copy it and paste it into the address bar.">Copy ${esc(open)}</button>`;
 }
 
+function settingButton(s) {
+  if (!s) return '';
+  if (s.canOpen && !STATIC) {
+    return `<button class="turn-open turn-open-os" data-open-setting="${esc(s.id)}" title="${esc(s.text || s.label)}">Open ${esc(s.label)}</button>`;
+  }
+  return `<span class="setting-chip" title="Open this menu on ${esc(s.osLabel || 'that machine')}">${esc(s.osLabel || 'Settings')}: ${esc(s.text || s.label)}</span>`;
+}
+
+function openTargetsHtml({ opens = [], settings = [], openText = '' } = {}) {
+  const parts = [
+    ...opens.map(openButton),
+    ...settings.map(settingButton),
+    ...(openText ? [`<span class="setting-chip">${esc(openText)}</span>`] : [])
+  ].filter(Boolean);
+  return parts.length ? `<div class="turn-opens">${parts.join('')}</div>` : '';
+}
+
 function renderTurn(key, t, done) {
   return `<div class="turn ${done ? 'checked' : ''}">
       <label class="turn-main">
@@ -817,10 +841,84 @@ function renderTurn(key, t, done) {
         <span class="turn-do">${richText(t.do)}</span>
       </label>
       <div class="turn-extra">
-        ${(t.opens || []).length ? `<div class="turn-opens">${t.opens.map(openButton).join('')}</div>` : ''}
+        ${openTargetsHtml(t)}
         ${t.why ? `<span class="turn-why">${richText(t.why)}</span>` : ''}
       </div>
     </div>`;
+}
+
+function fixHandoffsFor(parentId, idx) {
+  return state.handoffs.filter((x) => x.kind === 'fix' && x.fixes?.handoffId === parentId && x.fixes?.attentionIndex === idx);
+}
+
+function findingStatus(parentId, idx) {
+  const fixes = fixHandoffsFor(parentId, idx);
+  const done = fixes.find((x) => x.receipt);
+  const running = fixes.find((x) => !x.receipt && Date.now() - Date.parse(x.createdAt) < 45 * 60000
+    && (!done || Date.parse(x.createdAt) > Date.parse(done.createdAt)));
+  if (running) return { kind: 'fixing', fix: running };
+  if (done && ['fixed', 'clean'].includes(done.receipt.result)) return { kind: 'fixed', fix: done };
+  if (state.checkedActions[keepKey(parentId, idx)]) return { kind: 'kept', fix: done };
+  return { kind: 'open', fix: done };
+}
+
+function renderFinding(h, a, i, st) {
+  const fk = findingKey(h.id, i);
+  const kk = keepKey(h.id, i);
+  const isOpen = state.openFindings.has(fk);
+  const agent = currentAgent();
+  const note = state.fixNotes[fk];
+
+  let pill = '';
+  if (st.kind === 'fixed') pill = '<span class="finding-pill pill-fixed">Fixed</span>';
+  else if (st.kind === 'fixing') pill = '<span class="finding-pill pill-fixing"><span class="spinner"></span> Fixing</span>';
+  else if (st.kind === 'kept') pill = '<span class="finding-pill pill-kept">Kept as is</span>';
+
+  const cmdHtml = a.command ? `
+      <div class="cmd-row">
+        <code class="cmd-code">$ ${esc(a.command)}</code>
+        <button class="cmd-copy" data-copy="${esc(a.command)}" data-copy-label="Copied">Copy</button>
+      </div>` : '';
+
+  const targets = [
+    ...(a.opens || []).map(openButton),
+    ...(a.settings || []).map(settingButton),
+    ...(a.openText ? [`<span class="setting-chip">${esc(a.openText)}</span>`] : [])
+  ].filter(Boolean);
+
+  let actionsHtml = '';
+  if (st.kind === 'open') {
+    const fixTip = agent?.canLaunch
+      ? `Opens a terminal with ${agent.label} focused on this one finding. Nothing runs until you press Enter, and it asks before changing anything.`
+      : `Copies a focused remediation prompt for ${agent?.label || 'your agent'}.`;
+    actionsHtml = `<div class="finding-actions">
+        ${!STATIC && agent ? `<button class="fix-btn" data-fix-handoff="${esc(h.id)}" data-fix-index="${i}" data-launch="1" title="${esc(fixTip)}">Fix with ${esc(agent.label)}</button>` : ''}
+        ${targets.join('')}
+        <button class="keep-btn" data-keep-key="${esc(kk)}" data-keep-val="1" title="Accept this as intentional so it stops flagging.">Keep as is</button>
+      </div>`;
+  } else if (st.kind === 'kept') {
+    actionsHtml = `<div class="finding-actions">
+        ${targets.join('')}
+        <button class="keep-btn" data-keep-key="${esc(kk)}" data-keep-val="0">Reopen</button>
+      </div>`;
+  } else if (st.kind === 'fixing') {
+    const who = esc(st.fix?.agentLabel || 'your agent');
+    actionsHtml = `<p class="finding-note">${st.fix?.launched ? `Handed to ${who}. Press Enter in its terminal window if you have not yet.` : `Prompt prepared for ${who}.`} The result will appear here.</p>`;
+  } else if (st.kind === 'fixed') {
+    const who = esc(st.fix?.agentLabel || 'your agent');
+    const summary = st.fix?.receipt?.summary;
+    actionsHtml = summary ? `<p class="finding-resolved">Fixed by ${who}: ${richText(summary)}</p>` : `<p class="finding-resolved">Fixed by ${who}.</p>`;
+  }
+
+  return `
+          <details class="finding finding-${st.kind}" data-finding-key="${esc(fk)}"${isOpen ? ' open' : ''}>
+            <summary><span class="finding-title">${richText(a.title)}</span>${pill}</summary>
+            ${a.detail ? `<p>${richText(a.detail)}</p>` : ''}
+            ${a.where ? `<p class="finding-where">Where: ${esc(a.where)}</p>` : ''}
+            ${cmdHtml}
+            ${actionsHtml}
+            ${note ? `<p class="handoff-status finding-note">${esc(note)}</p>` : ''}
+          </details>`;
 }
 
 function receiptLine(h) {
@@ -831,31 +929,37 @@ function receiptLine(h) {
   const r = h.receipt;
   const turns = r.yourTurn.map((t, i) => ({ t, key: turnKey(h.id, i), done: Boolean(state.checkedActions[turnKey(h.id, i)]) }));
   const left = turns.filter((x) => !x.done).length;
+  const items = r.attention.map((a, i) => ({ a, i, st: findingStatus(h.id, i) }));
+  const openCount = items.filter((x) => x.st.kind === 'open' || x.st.kind === 'fixing').length;
+  const fixedCount = items.filter((x) => x.st.kind === 'fixed').length;
+  const keptCount = items.filter((x) => x.st.kind === 'kept').length;
 
   // One headline that says where things stand, before any detail.
   let tone = 'ok';
   let headline = 'All clear';
-  if (r.attention.length) {
+  if (openCount) {
     tone = 'attention';
-    headline = `${r.attention.length} thing${r.attention.length === 1 ? '' : 's'} need${r.attention.length === 1 ? 's' : ''} a decision`;
+    headline = `${openCount} thing${openCount === 1 ? '' : 's'} need${openCount === 1 ? 's' : ''} a decision`;
     if (left) headline += ` · ${left} quick step${left === 1 ? '' : 's'} for you`;
   } else if (left) {
     tone = 'turn';
-    headline = `Nothing wrong found · ${left} quick step${left === 1 ? '' : 's'} left for you`;
+    headline = `${fixedCount ? 'Fixed' : r.attention.length ? 'All decided' : 'Nothing wrong found'} · ${left} quick step${left === 1 ? '' : 's'} left for you`;
+  } else if (fixedCount || (r.result === 'fixed' && !openCount)) {
+    headline = 'Fixed';
+  } else if (keptCount) {
+    headline = 'All decided';
   } else if (turns.length) {
     headline = 'All clear, and you have done your part';
   }
-  if (r.result === 'fixed' && !r.attention.length) headline = left ? `Fixed · ${left} quick step${left === 1 ? '' : 's'} left for you` : 'Fixed';
+
+  const countLabel = openCount < r.attention.length
+    ? `${openCount} open of ${r.attention.length}`
+    : `${r.attention.length}`;
 
   const attentionHtml = r.attention.length ? `
       <div class="receipt-section">
-        <div class="receipt-h"><span>Needs a decision</span><span class="receipt-count">${r.attention.length}</span></div>
-        ${r.attention.map((a) => `
-          <details class="finding">
-            <summary>${richText(a.title)}</summary>
-            ${a.detail ? `<p>${richText(a.detail)}</p>` : ''}
-            ${a.where ? `<p class="finding-where">Where: ${esc(a.where)}</p>` : ''}
-          </details>`).join('')}
+        <div class="receipt-h"><span>Needs a decision</span><span class="receipt-count">${esc(countLabel)}</span></div>
+        ${items.map(({ a, i, st }) => renderFinding(h, a, i, st)).join('')}
       </div>` : '';
 
   const fineHtml = r.lookedFine.length ? `
@@ -877,18 +981,26 @@ function receiptLine(h) {
 // The outcome of a handoff, shown first on the card in two plain parts: what the agent fixed, and what is left for
 // the person. Everything else in the receipt (what it looked at, what needs a decision) sits lower down.
 function renderNeedBlock(inc) {
-  const h = state.handoffs.find((x) => x.incidentId === inc.id && x.receipt);
+  const h = state.handoffs.find((x) => x.incidentId === inc.id && x.kind !== 'fix' && x.receipt);
   if (!h) return '';
   const r = h.receipt;
   const who = esc(h.agentLabel || 'your agent');
   const turns = r.yourTurn.map((t, i) => ({ t, key: turnKey(h.id, i), done: Boolean(state.checkedActions[turnKey(h.id, i)]) }));
   const left = turns.filter((x) => !x.done).length;
+  const childChanges = state.handoffs
+    .filter((x) => x.kind === 'fix' && x.fixes?.handoffId === h.id && x.receipt)
+    .flatMap((x) => x.receipt.changes || []);
+  const allChanges = [...r.changes, ...childChanges];
+  const openFindings = r.attention.filter((_a, i) => {
+    const k = findingStatus(h.id, i).kind;
+    return k === 'open' || k === 'fixing';
+  }).length;
 
-  const nothing = r.attention.length
-    ? `Nothing yet. It found ${r.attention.length} thing${r.attention.length === 1 ? '' : 's'} that need${r.attention.length === 1 ? 's' : ''} your decision first (see below).`
+  const nothing = openFindings
+    ? `Nothing yet. It found ${openFindings} thing${openFindings === 1 ? '' : 's'} that need${openFindings === 1 ? 's' : ''} your decision first (see below).`
     : 'Nothing needed fixing.';
-  const fixedHtml = r.changes.length
-    ? `<ul class="fixed-list">${r.changes.map((c) => `<li>${richText(c.what)}${c.approvedByPerson ? ' <span class="need-count">you approved this</span>' : ''}</li>`).join('')}</ul>`
+  const fixedHtml = allChanges.length
+    ? `<ul class="fixed-list">${allChanges.map((c) => `<li>${richText(c.what)}${c.approvedByPerson ? ' <span class="need-count">you approved this</span>' : ''}</li>`).join('')}</ul>`
     : `<p class="fixed-none">${esc(nothing)}</p>`;
 
   const needHtml = turns.length
@@ -898,7 +1010,7 @@ function renderNeedBlock(inc) {
   return `<div class="outcome ${left ? 'outcome-open' : 'outcome-done'}">
       <div class="outcome-by">${who} checked this ${esc(fmtRelative(h.receiptAt))}</div>
       <div class="outcome-part">
-        <div class="need-h"><span class="fixed-title">What the agent fixed</span>${r.changes.length ? `<span class="need-count">${r.changes.length}</span>` : ''}</div>
+        <div class="need-h"><span class="fixed-title">What the agent fixed</span>${allChanges.length ? `<span class="need-count">${allChanges.length}</span>` : ''}</div>
         ${fixedHtml}
       </div>
       <div class="outcome-part need">
@@ -925,10 +1037,80 @@ function wireCopyButtons(root) {
     btn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(btn.dataset.copy);
-        btn.textContent = 'Copied. Paste it in the address bar';
+        btn.textContent = btn.dataset.copyLabel || 'Copied. Paste it in the address bar';
       } catch {
         btn.textContent = btn.dataset.copy;
       }
+    });
+  });
+}
+
+async function openSetting(id, btn) {
+  if (STATIC) return;
+  const orig = btn.textContent;
+  btn.disabled = true;
+  try {
+    await fetchJson('/api/open-setting', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    btn.textContent = 'Opened';
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1600);
+  } catch (err) {
+    btn.textContent = err.message;
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 3000);
+  }
+}
+
+async function fixFinding(handoffId, attentionIndex, launch) {
+  if (STATIC) return;
+  const agent = currentAgent();
+  if (!agent) return;
+  const fk = findingKey(handoffId, attentionIndex);
+  state.openFindings.add(fk);
+  const wantLaunch = launch && agent.canLaunch;
+  state.fixNotes[fk] = wantLaunch ? `Opening ${agent.label}...` : 'Preparing remediation prompt...';
+  renderIncidents();
+  try {
+    const out = await fetchJson('/api/handoff/fix', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handoffId, attentionIndex, agent: agent.id, launch: wantLaunch })
+    });
+    let copied = false;
+    if (!out.launched) {
+      try { await navigator.clipboard.writeText(out.prompt); copied = true; } catch { copied = false; }
+    }
+    if (out.launched) {
+      state.fixNotes[fk] = `${out.agentLabel} is ready in a new terminal window. Press Enter there to start; it inspects first and asks before changing anything.`;
+    } else if (copied) {
+      state.fixNotes[fk] = `Remediation prompt copied. ${out.pasteHint || `Paste it into ${out.agentLabel}.`}${out.launchError ? ` (${out.launchError}.)` : ''}`;
+    } else {
+      state.fixNotes[fk] = `Could not reach clipboard. Prompt saved at ${out.promptPath}`;
+    }
+    await refreshHandoffs();
+    startHandoffPolling();
+  } catch (err) {
+    state.fixNotes[fk] = `Could not start fix: ${err.message}`;
+  }
+  renderIncidents();
+}
+
+function wireRemediationActions(root) {
+  root.querySelectorAll('[data-open-setting]').forEach((btn) => {
+    btn.addEventListener('click', () => openSetting(btn.dataset.openSetting, btn));
+  });
+  root.querySelectorAll('[data-fix-handoff]').forEach((btn) => {
+    btn.addEventListener('click', () => fixFinding(btn.dataset.fixHandoff, Number(btn.dataset.fixIndex), btn.dataset.launch === '1'));
+  });
+  root.querySelectorAll('[data-keep-key]').forEach((btn) => {
+    btn.addEventListener('click', () => toggleAction(btn.dataset.keepKey, btn.dataset.keepVal === '1'));
+  });
+  root.querySelectorAll('details[data-finding-key]').forEach((el) => {
+    el.addEventListener('toggle', () => {
+      if (el.open) state.openFindings.add(el.dataset.findingKey);
+      else state.openFindings.delete(el.dataset.findingKey);
     });
   });
 }
@@ -956,7 +1138,7 @@ function renderHandoffRow(inc) {
   if (!agent) return '';
   // Show the newest finished check. A handoff still in progress is shown too, but only while it is recent:
   // an abandoned one must not hide a result that already came back.
-  const mine = state.handoffs.filter((h) => h.incidentId === inc.id);
+  const mine = state.handoffs.filter((h) => h.incidentId === inc.id && h.kind !== 'fix');
   const done = mine.find((h) => h.receipt);
   const running = mine.find((h) => !h.receipt && Date.now() - Date.parse(h.createdAt) < 45 * 60000
     && (!done || Date.parse(h.createdAt) > Date.parse(done.createdAt)));
@@ -1011,10 +1193,10 @@ async function refreshHandoffs() {
     const before = JSON.stringify(state.handoffs);
     state.handoffs = handoffs || [];
 
-    // A receipt that came back clean or fixed with nothing left for the person ticks that incident's boxes, once per receipt.
+    // A check receipt that came back clean or fixed with nothing left for the person ticks that incident's boxes, once per receipt.
     const applied = appliedReceipts();
     for (const h of state.handoffs) {
-      if (!h.receipt || applied[h.id] || !['clean', 'fixed'].includes(h.receipt.result) || h.receipt.yourTurn.length) continue;
+      if (h.kind === 'fix' || !h.receipt || applied[h.id] || !['clean', 'fixed'].includes(h.receipt.result) || h.receipt.yourTurn.length) continue;
       applied[h.id] = true;
       const inc = (state.digest?.incidents || []).find((i) => i.id === h.incidentId);
       for (const act of inc?.lockItDown || []) {
@@ -1059,8 +1241,8 @@ function renderCheckups() {
   const agent = currentAgent();
   els.checkupList.innerHTML = state.playbooks.map((p) => {
     const id = checkupId(p.id);
-    const done = state.handoffs.find((h) => h.incidentId === id && h.receipt);
-    const running = state.handoffs.find((h) => h.incidentId === id && !h.receipt && Date.now() - Date.parse(h.createdAt) < 45 * 60000
+    const done = state.handoffs.find((h) => h.incidentId === id && h.kind !== 'fix' && h.receipt);
+    const running = state.handoffs.find((h) => h.incidentId === id && h.kind !== 'fix' && !h.receipt && Date.now() - Date.parse(h.createdAt) < 45 * 60000
       && (!done || Date.parse(h.createdAt) > Date.parse(done.createdAt)));
     const note = state.handoffNotes[id];
     const shown = state.shownPrompts[id];
@@ -1092,6 +1274,7 @@ function renderCheckups() {
     cb.addEventListener('change', (e) => toggleAction(cb.dataset.actionKey, e.target.checked));
   });
   wireCopyButtons(els.checkupList);
+  wireRemediationActions(els.checkupList);
 }
 
 // Demo only: prompts were built with the snapshot, so copying one needs no server and sends nothing.
