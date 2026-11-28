@@ -856,9 +856,9 @@ function findingStatus(parentId, idx) {
   const done = fixes.find((x) => x.receipt);
   const running = fixes.find((x) => !x.receipt && Date.now() - Date.parse(x.createdAt) < 45 * 60000
     && (!done || Date.parse(x.createdAt) > Date.parse(done.createdAt)));
-  if (running) return { kind: 'fixing', fix: running };
   if (done && ['fixed', 'clean'].includes(done.receipt.result)) return { kind: 'fixed', fix: done };
   if (state.checkedActions[keepKey(parentId, idx)]) return { kind: 'kept', fix: done };
+  if (running) return { kind: 'fixing', fix: running };
   return { kind: 'open', fix: done };
 }
 
@@ -903,7 +903,12 @@ function renderFinding(h, a, i, st) {
       </div>`;
   } else if (st.kind === 'fixing') {
     const who = esc(st.fix?.agentLabel || 'your agent');
-    actionsHtml = `<p class="finding-note">${st.fix?.launched ? `Handed to ${who}. Press Enter in its terminal window if you have not yet.` : `Prompt prepared for ${who}.`} The result will appear here.</p>`;
+    actionsHtml = `<p class="finding-note">${st.fix?.launched ? `Handed to ${who}. Press Enter in its terminal window if you have not yet.` : `Prompt prepared for ${who}.`} The result will appear here.</p>
+      <div class="finding-actions">
+        ${targets.join('')}
+        ${!STATIC && st.fix ? `<button class="keep-btn" data-cancel-handoff="${esc(st.fix.id)}" data-cancel-key="${esc(fk)}">Cancel</button>` : ''}
+        <button class="keep-btn" data-keep-key="${esc(kk)}" data-keep-val="1" title="Accept this as intentional so it stops flagging.">Keep as is</button>
+      </div>`;
   } else if (st.kind === 'fixed') {
     const who = esc(st.fix?.agentLabel || 'your agent');
     const summary = st.fix?.receipt?.summary;
@@ -924,7 +929,7 @@ function renderFinding(h, a, i, st) {
 function receiptLine(h) {
   const who = esc(h.agentLabel || 'your agent');
   if (!h.receipt) {
-    return `<div class="receipt receipt-waiting"><span class="spinner"></span> ${h.launched ? `Handed to ${who}` : `Prompt made for ${who}`} (${esc(fmtRelative(h.createdAt))}). ${h.launched ? 'Press Enter in its terminal window if you have not yet. ' : ''}The result will appear here.</div>`;
+    return `<div class="receipt receipt-waiting"><span class="spinner"></span><span class="receipt-waiting-text">${h.launched ? `Handed to ${who}` : `Prompt made for ${who}`} (${esc(fmtRelative(h.createdAt))}). ${h.launched ? 'Press Enter in its terminal window if you have not yet. ' : ''}The result will appear here.</span>${!STATIC ? `<button class="keep-btn" data-cancel-handoff="${esc(h.id)}" data-cancel-incident="${esc(h.incidentId)}">Cancel</button>` : ''}</div>`;
   }
   const r = h.receipt;
   const turns = r.yourTurn.map((t, i) => ({ t, key: turnKey(h.id, i), done: Boolean(state.checkedActions[turnKey(h.id, i)]) }));
@@ -1097,12 +1102,37 @@ async function fixFinding(handoffId, attentionIndex, launch) {
   renderIncidents();
 }
 
+async function cancelPendingHandoff(id, { fixKey = '', incidentId = '' } = {}) {
+  if (STATIC) return;
+  try {
+    await fetchJson('/api/handoff/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    if (fixKey) delete state.fixNotes[fixKey];
+    if (incidentId) delete state.handoffNotes[incidentId];
+    await refreshHandoffs();
+    renderIncidents();
+  } catch (err) {
+    if (fixKey) state.fixNotes[fixKey] = `Could not cancel: ${err.message}`;
+    else if (incidentId) state.handoffNotes[incidentId] = `Could not cancel: ${err.message}`;
+    renderIncidents();
+  }
+}
+
 function wireRemediationActions(root) {
   root.querySelectorAll('[data-open-setting]').forEach((btn) => {
     btn.addEventListener('click', () => openSetting(btn.dataset.openSetting, btn));
   });
   root.querySelectorAll('[data-fix-handoff]').forEach((btn) => {
     btn.addEventListener('click', () => fixFinding(btn.dataset.fixHandoff, Number(btn.dataset.fixIndex), btn.dataset.launch === '1'));
+  });
+  root.querySelectorAll('[data-cancel-handoff]').forEach((btn) => {
+    btn.addEventListener('click', () => cancelPendingHandoff(btn.dataset.cancelHandoff, {
+      fixKey: btn.dataset.cancelKey || '',
+      incidentId: btn.dataset.cancelIncident || ''
+    }));
   });
   root.querySelectorAll('[data-keep-key]').forEach((btn) => {
     btn.addEventListener('click', () => toggleAction(btn.dataset.keepKey, btn.dataset.keepVal === '1'));
