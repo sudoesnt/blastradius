@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { ROOT_DIR, loadProfileConfig, loadPresetsConfig, loadSourcesConfig } from './ingest.mjs';
 import { runPipeline } from './cli.mjs';
 import { loadPlaybooks } from './playbooks.mjs';
-import { AGENTS, listAgents, listHandoffs, createHandoff, checkupIncident } from './handoff.mjs';
+import { AGENTS, listAgents, listHandoffs, createHandoff, createFixHandoff, openSystemSetting, checkupIncident } from './handoff.mjs';
 import {
   DATA_DIR, loadLatestDigest, listSavedDigests, loadChecklistState, saveChecklistState,
   renderMarkdownDigest, writeJsonAtomic
@@ -187,7 +187,7 @@ export function startServer(port = Number(process.env.PORT || 3377)) {
       // ----- Hand an incident to the person's own agent -----
 
       if (p === '/api/agents' && req.method === 'GET') {
-        return sendJson(res, 200, { agents: await listAgents() });
+        return sendJson(res, 200, { agents: await listAgents(), platform: process.platform });
       }
 
       if (p === '/api/playbooks' && req.method === 'GET') {
@@ -216,6 +216,32 @@ export function startServer(port = Number(process.env.PORT || 3377)) {
           id: out.id, prompt: out.prompt, promptPath: out.promptPath, launched: out.launched,
           launchError: out.launchError, agentLabel: out.agentLabel, pasteHint: out.pasteHint
         });
+      }
+
+      if (p === '/api/handoff/fix' && req.method === 'POST') {
+        const body = await readBodyJson(req);
+        if (!AGENTS.some((a) => a.id === body.agent)) throw new HttpError(400, 'Unknown agent');
+        if (!/^h-[0-9a-f]{12}$/.test(String(body.handoffId || ''))) throw new HttpError(400, 'Unknown handoff');
+        const idx = Number(body.attentionIndex);
+        if (!Number.isInteger(idx) || idx < 0) throw new HttpError(400, 'Invalid finding index');
+        const source = (await listHandoffs()).find((h) => h.id === body.handoffId && h.kind !== 'fix' && h.receipt);
+        const finding = source?.receipt?.attention?.[idx];
+        if (!source || !finding) throw new HttpError(404, 'That finding is not in the saved receipt');
+        const out = await createFixHandoff({ sourceHandoff: source, attentionIndex: idx, finding, agentId: body.agent, launch: body.launch === true });
+        return sendJson(res, 201, {
+          id: out.id, prompt: out.prompt, promptPath: out.promptPath, launched: out.launched,
+          launchError: out.launchError, agentLabel: out.agentLabel, pasteHint: out.pasteHint
+        });
+      }
+
+      if (p === '/api/open-setting' && req.method === 'POST') {
+        const body = await readBodyJson(req);
+        if (typeof body.id !== 'string' || !body.id) throw new HttpError(400, 'Missing setting id');
+        try {
+          return sendJson(res, 200, openSystemSetting(body.id));
+        } catch (err) {
+          throw new HttpError(err.status || 400, err.message);
+        }
       }
 
       if (p === '/api/presets' && req.method === 'GET') {
