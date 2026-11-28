@@ -248,7 +248,7 @@ test('batch payloads neutralise embedded </clusters> tags while keeping valid JS
     }
   });
   assert.equal((seenUser.match(/<\/clusters>/gi) || []).length, 1, 'only the outer closing tag exists');
-  const inner = seenUser.slice(seenUser.indexOf('<clusters>') + 10, seenUser.lastIndexOf('</clusters>'));
+  const inner = seenUser.slice(seenUser.lastIndexOf('<clusters>') + 10, seenUser.lastIndexOf('</clusters>'));
   assert.equal(JSON.parse(inner)[0].evidence, hostile.evidence, 'escaped JSON still decodes cleanly');
 });
 
