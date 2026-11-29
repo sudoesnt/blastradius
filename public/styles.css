@@ -823,3 +823,11 @@ details.fine > summary { list-style-position: inside; }
 .badge-era-front { background: #f8fafc; color: #0b1220; border: 1px solid #f8fafc; }
 .badge-era-notable { background: transparent; color: #e2e8f0; border: 1px solid #94a3b8; }
 .kpi-era .kpi-value { color: #f8fafc; }
+
+/* Stories that have left the queue fold to one line at the bottom; nothing is removed. */
+.dealt-bar { border-style: solid; border-color: var(--border); }
+.dealt-bar strong { color: var(--green); }
+.incident-dealt { opacity: 0.75; border-left-color: var(--border-strong) !important; }
+.meta-actions { display: inline-flex; align-items: center; gap: 8px; }
+.skip-btn { color: var(--text-muted); border-color: var(--border); }
+.skip-btn:hover { color: var(--text); }

@@ -8,6 +8,7 @@ const state = {
   openedLow: new Set(),
   showAllWatch: false,
   showAllMachine: false,
+  showDealt: false,
   bucketFilter: 'ALL',
   search: '',
   expandedIds: new Set(),
@@ -333,16 +334,33 @@ function latestCheckFor(incidentId) {
 }
 
 const MAX_PICKS = 3;
+const skipKey = (incidentId) => `skip::${incidentId}`;
+const actionsOf = (inc) => (inc.lockItDown || []).filter((a) => a && !/^(none|no personal action|n\/a)\.?$/i.test(a.trim()));
+
+// How a story left the queue, if it has: every manual check ticked, set aside as not applying, or (for Watch) its
+// agent check has come back. Nothing is removed; these fold into a short list at the bottom and can be reopened.
+function dealtWith(inc) {
+  if (state.checkedActions[skipKey(inc.id)]) return 'skipped';
+  const acts = actionsOf(inc);
+  if (acts.length && acts.every((a) => state.checkedActions[actionKey(inc.id, a)])) return 'done';
+  if (inc.verdict === 'WATCH_HARDEN' && latestCheckFor(inc.id)) return 'checked';
+  return '';
+}
+const DEALT = {
+  done: { label: 'Done', cls: 'badge-green' },
+  checked: { label: 'Checked', cls: 'badge-green' },
+  skipped: { label: 'Not for me', cls: 'badge-muted' }
+};
 
 // What the page opens on. Act Now is always shown in full. Watch is cut down to the few checks worth running:
 // stories that the same reviewed check already covers are folded under the first one, and a story whose check has
 // come back steps aside. Nothing is dropped; the rest is one click away, with a count.
 function focusPlan() {
   const all = state.digest?.incidents || [];
-  const act = all.filter((i) => i.verdict === 'ACT_NOW');
-  const watch = all.filter((i) => i.verdict === 'WATCH_HARDEN');
-  const checked = watch.filter((i) => latestCheckFor(i.id));
-  const fresh = watch.filter((i) => !checked.includes(i));
+  const dealt = all.filter(isPriority).map((inc) => ({ inc, how: dealtWith(inc) })).filter((x) => x.how);
+  const isDealt = new Set(dealt.map((x) => x.inc));
+  const act = all.filter((i) => i.verdict === 'ACT_NOW' && !isDealt.has(i));
+  const fresh = all.filter((i) => i.verdict === 'WATCH_HARDEN' && !isDealt.has(i));
 
   const picks = [];
   const covered = new Set(act.flatMap((i) => i.playbooks || []));
@@ -368,7 +386,7 @@ function focusPlan() {
     const owner = shown.find((s) => (s.playbooks || []).some((b) => (inc.playbooks || []).includes(b)));
     if (owner) { covers.get(owner.id).push(inc); coveredCount++; }
   }
-  return { act, picks, rest: [...rest, ...checked], covers, coveredCount, checkedCount: checked.length };
+  return { act, picks, rest, covers, coveredCount, dealt };
 }
 
 function headlineFor(plan) {
@@ -377,6 +395,7 @@ function headlineFor(plan) {
   if (plan.act.length) return `${things(plan.act.length)} need${plan.act.length === 1 ? 's' : ''} you today`;
   if (plan.picks.length) return `Nothing urgent. ${plan.picks.length === 1 ? 'One check is' : `${plan.picks.length} checks are`} worth running.`;
   if (left) return `Nothing urgent. ${things(left)} left to finish on your machine.`;
+  if (plan.dealt.length) return 'You are through the list.';
   return 'Nothing needs you right now.';
 }
 
@@ -522,10 +541,11 @@ function renderIncidents() {
     const lead = plan.act.length ? plan.act : plan.picks.slice(0, 1);
     const next = plan.act.length ? plan.picks : plan.picks.slice(1);
     const more = plan.rest.length;
-    const moreParts = [
-      plan.coveredCount ? `${plan.coveredCount} covered by the check${plan.coveredCount === 1 && lead.length + next.length === 1 ? '' : 's'} above` : '',
-      plan.checkedCount ? `${plan.checkedCount} already checked` : ''
-    ].filter(Boolean).join(' · ');
+    const moreParts = plan.coveredCount ? `${plan.coveredCount} covered by the check${lead.length + next.length === 1 ? '' : 's'} above` : '';
+    const tally = Object.keys(DEALT).map((how) => {
+      const n = plan.dealt.filter((x) => x.how === how).length;
+      return n ? `${n} ${DEALT[how].label.toLowerCase()}` : '';
+    }).filter(Boolean).join(' · ');
     seq = [
       ...(lead.length ? [label(plan.act.length ? 'Act now' : 'Start here')] : []),
       ...lead.map((inc) => card(inc, true)),
@@ -536,7 +556,13 @@ function renderIncidents() {
           <span><strong>${more} more to watch</strong>${moreParts ? `: ${esc(moreParts)}` : ''}</span>
           <span class="tucked-go">${state.showAllWatch ? 'Show fewer' : 'Show them'}</span>
         </button>` }] : []),
-      ...(state.showAllWatch ? plan.rest.map((inc) => card(inc, false)) : [])
+      ...(state.showAllWatch ? plan.rest.map((inc) => card(inc, false)) : []),
+      ...(plan.dealt.length && !lead.length && !next.length && !more ? [{ html: '<div class="empty-state">You are through the list. Everything you dealt with is kept below.</div>' }] : []),
+      ...(plan.dealt.length ? [{ html: `<button class="tucked-bar dealt-bar" data-toggle-dealt>
+          <span><strong>${plan.dealt.length} dealt with</strong>: ${esc(tally)}</span>
+          <span class="tucked-go">${state.showDealt ? 'Hide' : 'Show'}</span>
+        </button>` }] : []),
+      ...(state.showDealt ? plan.dealt.map(({ inc, how }) => ({ inc, how, folded: !state.openedLow.has(inc.id) })) : [])
     ];
   }
 
@@ -549,12 +575,29 @@ function renderIncidents() {
       ? `<p class="covers-note" title="${esc(entry.covers.map((c) => c.title).join('\n'))}">The same check also covers ${entry.covers.length} similar stor${entry.covers.length === 1 ? 'y' : 'ies'} from this week.</p>`
       : '';
     const vm = verdictMeta(inc.verdict);
+    const how = isPriority(inc) ? dealtWith(inc) : '';
+    if (entry.folded) {
+      return `
+      <article class="incident-card incident-compact incident-dealt verdict-${esc(inc.verdict)}" data-id="${esc(inc.id)}">
+        <div class="compact-row">
+          <div class="badges"><span class="badge ${DEALT[how].cls}">${esc(DEALT[how].label)}</span></div>
+          <span class="compact-title">${esc(inc.title)}</span>
+          ${how === 'skipped' ? `<button class="expand-btn" data-keep-key="${esc(skipKey(inc.id))}" data-keep-val="0">Bring back</button>` : ''}
+          <button class="expand-btn" data-open-low="${esc(inc.id)}">Open</button>
+        </div>
+      </article>`;
+    }
+    const dealtBadge = how ? `<span class="badge ${DEALT[how].cls}">${esc(DEALT[how].label)}</span>` : '';
+    const skipBtn = !isPriority(inc) ? ''
+      : how === 'skipped' ? `<button class="expand-btn" data-keep-key="${esc(skipKey(inc.id))}" data-keep-val="0" title="Put this back in your list.">Bring back</button>`
+      : how ? ''
+      : `<button class="expand-btn skip-btn" data-keep-key="${esc(skipKey(inc.id))}" data-keep-val="1" title="Set this aside. It folds into Dealt with at the bottom, where you can bring it back.">Doesn't apply to me</button>`;
     if (mixed && !isPriority(inc) && inc.verdict !== 'UNANALYZED' && !state.openedLow.has(inc.id)) return compactCardHtml(inc, vm);
     const expanded = state.viewMode === 'detailed' || state.expandedIds.has(inc.id);
     const cveBadges = (inc.cves || []).slice(0, 2).map((c) => `<span class="badge badge-muted">${esc(c)}</span>`).join('');
     const kevBadge = inc.isKev ? `<span class="badge badge-violet">KEV${inc.kevRansomware ? ' · RW' : ''}</span>` : '';
     const happenedLine = inc.tldrRootCause || (inc.realisticRootCause || '').split(/(?<=[.!?])\s+/)[0] || '';
-    const actions = (inc.lockItDown || []).filter((a) => a && !/^(none|no personal action|n\/a)\.?$/i.test(a.trim()));
+    const actions = actionsOf(inc);
 
     const inlineActionsHtml = (inc.verdict === 'ACT_NOW' || inc.verdict === 'WATCH_HARDEN') && actions.length
       ? `<div class="tldr-row">
@@ -617,6 +660,7 @@ function renderIncidents() {
       <article class="incident-card verdict-${esc(inc.verdict)}${entry.lead ? ' incident-lead' : ''}" data-id="${esc(inc.id)}">
         <div class="inc-top">
           <div class="badges">
+            ${dealtBadge}
             <span class="badge ${vm.cls}">${esc(vm.label)}</span>
             <span class="badge ${severityBadge(inc.severity)}">${esc(inc.severity)}</span>
             ${kevBadge}
@@ -648,7 +692,8 @@ function renderIncidents() {
 
         <div class="inc-meta-row">
           <span><strong>Surface:</strong> ${esc(inc.attackSurface)}</span>
-          <button class="expand-btn" data-toggle-id="${esc(inc.id)}">${expanded ? 'Less ▲' : 'Details & Sources ▾'}</button>
+          <span class="meta-actions">${skipBtn}
+          <button class="expand-btn" data-toggle-id="${esc(inc.id)}">${expanded ? 'Less ▲' : 'Details & Sources ▾'}</button></span>
         </div>
 
         <div class="inc-details ${expanded ? '' : 'hidden'}">
@@ -690,6 +735,12 @@ function renderIncidents() {
       </article>`;
   }).join('') + tuckedBarHtml();
   wireScopeButtons();
+  els.incidentList.querySelectorAll('[data-toggle-dealt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.showDealt = !state.showDealt;
+      renderIncidents();
+    });
+  });
   els.incidentList.querySelectorAll('[data-toggle-watch]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.showAllWatch = !state.showAllWatch;

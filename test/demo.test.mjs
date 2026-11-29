@@ -144,6 +144,14 @@ test('in the demo the agent button copies the prompt and sends nothing', async (
   // The earlier test left the page on the empty 24h window; go back to the 7-day snapshot.
   await dom.pills[2].listeners.click[0]();
   await new Promise((r) => setTimeout(r, 200));
+  // The earlier test ticked this story's only manual check, so it has left the queue: folded away, counted, not gone.
+  assert.match(dom.html('incidentList'), /<strong>1 dealt with<\/strong>: 1 done/);
+  assert.doesNotMatch(dom.html('incidentList'), /<article/);
+  assert.match(dom.el('briefingTitle').textContent, /through the list/);
+  // Unticking it brings the story back as the one to start with.
+  await dom.pressInList('incidentList', 'data-keep-key', { keepKey: 'inc-0000000000::Review tokens', keepVal: '0' });
+  assert.match(dom.html('incidentList'), /incident-lead/);
+  assert.doesNotMatch(dom.html('incidentList'), /dealt with/);
   assert.match(dom.html('incidentList'), /data-handoff="inc-0000000000"[^>]*>Copy the prompt for your agent/);
   await dom.pressInList('incidentList', 'data-handoff]', { handoff: 'inc-0000000000' });
   assert.ok(copied && copied.includes('gh auth status'));
