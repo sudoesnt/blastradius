@@ -127,6 +127,11 @@ function verdictMeta(v) {
   }
 }
 
+const PRIOR_ERA = {
+  FRONT_PAGE: { label: 'Once front-page news', cls: 'badge-era-front', tip: 'A judgement: a few years ago, before breaches were weekly news, this would have led the news for days.' },
+  NOTABLE: { label: 'Once a bigger story', cls: 'badge-era-notable', tip: 'A judgement: a few years ago this would have been widely talked about in security circles.' }
+};
+
 function severityBadge(s) {
   if (s === 'CRITICAL') return 'badge-red';
   if (s === 'HIGH') return 'badge-amber';
@@ -467,6 +472,7 @@ function compactCardHtml(inc, vm) {
           <div class="badges">
             <span class="badge ${vm.cls}">${esc(vm.label)}</span>
             ${inc.isKev ? '<span class="badge badge-violet">KEV</span>' : ''}
+            ${PRIOR_ERA[inc.priorEra] ? `<span class="badge ${PRIOR_ERA[inc.priorEra].cls}" title="${esc(inc.priorEraWhy || PRIOR_ERA[inc.priorEra].tip)}">${esc(PRIOR_ERA[inc.priorEra].label)}</span>` : ''}
           </div>
           <span class="compact-title">${esc(inc.title)}</span>
           <button class="expand-btn" data-open-low="${esc(inc.id)}">Open</button>
@@ -560,6 +566,9 @@ function renderIncidents() {
       </a>`).join('');
 
     const angleText = inc.roleAngle || inc.customerAngle || '';
+    // A judgement about how this would have landed before breaches were weekly news. Routine stories say nothing.
+    const era = PRIOR_ERA[inc.priorEra];
+    const eraBadge = era ? `<span class="badge ${era.cls}" title="${esc(`${era.tip}${inc.priorEraWhy ? ` ${inc.priorEraWhy}` : ''}`)}">${esc(era.label)}</span>` : '';
     const newBadge = inc.isNew ? `<span class="badge badge-green">NEW</span>` : '';
     const srcCount = `${Number(inc.corroborationCount)} independent source${inc.corroborationCount === 1 ? '' : 's'}`;
 
@@ -595,6 +604,7 @@ function renderIncidents() {
             <span class="badge ${vm.cls}">${esc(vm.label)}</span>
             <span class="badge ${severityBadge(inc.severity)}">${esc(inc.severity)}</span>
             ${kevBadge}
+            ${eraBadge}
             <span class="badge badge-muted">${esc(inc.rootCauseBucket)}</span>
             ${cveBadges}
             ${newBadge}
@@ -640,6 +650,11 @@ function renderIncidents() {
           <div class="detail-block">
             <h4>Full Root Cause</h4>
             <p>${esc(inc.realisticRootCause)}</p>
+          </div>` : ''}
+          ${era && inc.priorEraWhy ? `
+          <div class="detail-block">
+            <h4>${esc(era.label)}</h4>
+            <p>${esc(inc.priorEraWhy)} <span class="mono-dim">A judgement, not something the sources say.</span></p>
           </div>` : ''}
           ${inc.howItCouldHitYou ? `
           <div class="detail-block">

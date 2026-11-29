@@ -201,6 +201,18 @@ test('the validator overrules the model when the evidence or inventory disagrees
   assert.equal(widget.verdict, 'WATCH_HARDEN', 'a package that is not installed cannot be Act Now');
 });
 
+test('the prior-era judgement is kept as a closed label and a short reason, never guessed', async () => {
+  const { validateAnalysis } = await import('../src/analyze.mjs');
+  const cluster = { id: 'c1', leadTitle: 'Lead', evidence: 'A vendor was breached through a stolen token.' };
+  const base = { clusterId: 'c1', verdict: 'CUSTOMER_BRIEF', tldrRootCause: 'Stolen token.', couldThisHappenToMe: 'No.', rootCauseBucket: 'Stolen or Leaked Credential / Token', rootCauseBasis: 'INFERRED' };
+  const era = (extra) => { const a = validateAnalysis({ ...base, ...extra }, cluster); return [a.priorEra, a.priorEraWhy]; };
+  assert.deepEqual(era({ priorEra: 'FRONT_PAGE', priorEraWhy: 'A password manager losing customer data would have led the news.' }), ['FRONT_PAGE', 'A password manager losing customer data would have led the news.']);
+  assert.deepEqual(era({ priorEra: 'ROUTINE', priorEraWhy: 'ignored' }), ['ROUTINE', ''], 'a routine story carries no reason');
+  assert.deepEqual(era({ priorEra: 'HUGE', priorEraWhy: 'x' }), ['', ''], 'an unknown label is left empty, not guessed');
+  assert.deepEqual(era({}), ['', ''], 'an older analysis without the field still validates');
+  assert.deepEqual(era({ priorEra: 'FRONT_PAGE', priorEraWhy: 'x', rootCauseBucket: 'Not an Incident (Research / Policy / Legal)' }), ['ROUTINE', ''], 'research is never a past headline');
+});
+
 test('coverage is reported honestly per source', () => {
   const cov = Object.fromEntries(first.sourceHealth.map((s) => [s.id, s.coverage]));
   assert.equal(cov.dead, 'error');

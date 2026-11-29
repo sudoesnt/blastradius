@@ -6,7 +6,7 @@ import { callModel, resolveEngine, mapLimit } from './llm.mjs';
 import { matchInventory } from './inventory.mjs';
 
 // Bump when the prompt or schema changes so cached analyses are redone.
-export const PROMPT_VERSION = 6;
+export const PROMPT_VERSION = 7;
 
 // Initial-access cause only. Who did it (nation state) and what they did next (ransomware) are not causes.
 export const ROOT_CAUSE_BUCKETS = [
@@ -26,6 +26,8 @@ const UNKNOWN_BUCKET = 'Unknown / Not Disclosed';
 export const VERDICTS = ['ACT_NOW', 'WATCH_HARDEN', 'CUSTOMER_BRIEF', 'NOT_APPLICABLE'];
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
 const BASES = ['DISCLOSED', 'INFERRED', 'UNKNOWN'];
+// How the story would have landed before breaches became weekly news. An opinion, shown as one.
+export const PRIOR_ERA = ['FRONT_PAGE', 'NOTABLE', 'ROUTINE'];
 
 const VERDICT_RANK = { ACT_NOW: 0, WATCH_HARDEN: 1, CUSTOMER_BRIEF: 2, NOT_APPLICABLE: 3, UNANALYZED: 4 };
 const SEVERITY_RANK = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
@@ -66,8 +68,13 @@ You only have the evidence text in each cluster: headlines, feed teasers and som
 5. lockItDown: for ACT_NOW or WATCH_HARDEN only, 1 or 2 concrete checks the reader can do themselves. Prefer naming the setting or page to look at over shell commands. Only give a command if you are certain of its exact syntax; a wrong command is worse than none. No generic advice ("enable MFA", "stay vigilant"). Otherwise [].
 6. skip: set true only for items that are not security content at all (greetings, adverts, event notices, job posts). Skipped items are dropped.
    A newsletter or bulletin that covers several unrelated stories is not one incident: analyse only its lead story and say in the title that it is a bulletin.
-7. Plain, calm language. No hype, no filler. Do not invent details, numbers, CVE ids, product names or attribution that are not in the evidence.${playbooks.length ? `
-8. playbooks: the reader can hand an incident to their own local agent, which runs a fixed, reviewed check on their own machine. For ACT_NOW or WATCH_HARDEN only, pick the ids of at most two playbooks from this list whose "use when" clearly matches how this incident happened. You are choosing from a list, not writing steps. If none fits, return []. For other verdicts return [].
+7. Plain, calm language. No hype, no filler. Do not invent details, numbers, CVE ids, product names or attribution that are not in the evidence.
+8. priorEra: a correction for news fatigue. Readers now see so many breaches that large ones pass unnoticed. Judge how this story would have landed around 2021, before incidents of this size and pace were weekly news, going by its scale, who was hit and how unusual the method was. This is your judgement, not a fact from the evidence. It is not about whether AI was involved, and it does not change the verdict.
+   - "FRONT_PAGE": it would have led security news for days and reached the general press.
+   - "NOTABLE": the security press would have covered it widely, and people in the field would have talked about it.
+   - "ROUTINE": ordinary then as now. Most items are ROUTINE; research, policy and opinion pieces always are.
+   priorEraWhy: one plain sentence, <= 110 chars, on what would have made it stand out then. "" for ROUTINE.${playbooks.length ? `
+9. playbooks: the reader can hand an incident to their own local agent, which runs a fixed, reviewed check on their own machine. For ACT_NOW or WATCH_HARDEN only, pick the ids of at most two playbooks from this list whose "use when" clearly matches how this incident happened. You are choosing from a list, not writing steps. If none fits, return []. For other verdicts return [].
 ${playbooks.map((p) => `   - "${p.id}": ${p.title}. Use when: ${p.when}`).join('\n')}` : ''}
 
 Return ONLY a JSON object, no markdown fences:
@@ -88,7 +95,9 @@ Return ONLY a JSON object, no markdown fences:
       "couldThisHappenToMe": "one sentence, <= 170 chars",
       "howItCouldHitYou": "one sentence tracing the path to this reader, or why there is none",
       "lockItDown": ["check 1", "optional check 2"],
-      "roleAngle": "optional one-line talking point for a ${roleTitle}, or \\"\\""${playbooks.length ? `,
+      "roleAngle": "optional one-line talking point for a ${roleTitle}, or \\"\\"",
+      "priorEra": "FRONT_PAGE" | "NOTABLE" | "ROUTINE",
+      "priorEraWhy": "one sentence, <= 110 chars, or \\"\\""${playbooks.length ? `,
       "playbooks": ["playbook-id"]` : ''}
     }
   ]
@@ -130,6 +139,13 @@ const normForQuote = (s) =>
 export function quoteInEvidence(quote, evidence) {
   const q = normForQuote(quote).replace(/^[.…\s]+|[.…\s]+$/g, '');
   return q.length >= 12 && normForQuote(evidence).includes(q);
+}
+
+function priorEraOf(raw, bucket) {
+  let priorEra = PRIOR_ERA.includes(raw.priorEra) ? raw.priorEra : '';
+  if (priorEra && bucket.startsWith('Not an Incident')) priorEra = 'ROUTINE';
+  const why = priorEra === 'FRONT_PAGE' || priorEra === 'NOTABLE' ? str(raw.priorEraWhy, 160) : '';
+  return { priorEra, priorEraWhy: why };
 }
 
 /**
@@ -187,6 +203,9 @@ export function validateAnalysis(raw, cluster, inventory = null, playbookIds = [
     howItCouldHitYou: str(raw.howItCouldHitYou, 320),
     lockItDown: actions,
     roleAngle: str(raw.roleAngle, 320),
+    // An opinion about the past, kept only as one of three labels and a short reason. A missing or unknown label
+    // is left empty rather than guessed, and something that is not an incident is never a past headline.
+    ...priorEraOf(raw, bucket),
     // Only ids from the reviewed list survive, and only where there is something to act on.
     playbooks: verdict === 'ACT_NOW' || verdict === 'WATCH_HARDEN'
       ? [...new Set((Array.isArray(raw.playbooks) ? raw.playbooks : []).filter((id) => playbookIds.includes(id)))].slice(0, 2)
