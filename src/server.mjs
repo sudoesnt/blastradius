@@ -211,7 +211,7 @@ export function startServer(port = Number(process.env.PORT || 3377)) {
         const incident = wanted ? checkupIncident(wanted) : digest?.incidents?.find((i) => i.id === body.incidentId);
         if (!incident) throw new HttpError(404, 'That incident is not in the current digest');
         if (incident.verdict === 'UNANALYZED') throw new HttpError(409, 'This incident has not been analysed, so there is nothing to hand over yet');
-        const out = await createHandoff({ incident, playbooks, agentId: body.agent, launch: body.launch === true });
+        const out = await createHandoff({ incident, playbooks, agentId: body.agent, launch: body.launch === true, baseUrl: `http://127.0.0.1:${boundPort}` });
         return sendJson(res, 201, {
           id: out.id, prompt: out.prompt, promptPath: out.promptPath, launched: out.launched,
           launchError: out.launchError, agentLabel: out.agentLabel, pasteHint: out.pasteHint
@@ -227,7 +227,7 @@ export function startServer(port = Number(process.env.PORT || 3377)) {
         const source = (await listHandoffs()).find((h) => h.id === body.handoffId && h.kind !== 'fix' && h.receipt);
         const finding = source?.receipt?.attention?.[idx];
         if (!source || !finding) throw new HttpError(404, 'That finding is not in the saved receipt');
-        const out = await createFixHandoff({ sourceHandoff: source, attentionIndex: idx, finding, agentId: body.agent, launch: body.launch === true });
+        const out = await createFixHandoff({ sourceHandoff: source, attentionIndex: idx, finding, agentId: body.agent, launch: body.launch === true, baseUrl: `http://127.0.0.1:${boundPort}` });
         return sendJson(res, 201, {
           id: out.id, prompt: out.prompt, promptPath: out.promptPath, launched: out.launched,
           launchError: out.launchError, agentLabel: out.agentLabel, pasteHint: out.pasteHint

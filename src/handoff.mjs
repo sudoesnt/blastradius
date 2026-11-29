@@ -173,8 +173,34 @@ const bullets = (list) => list.map((s) => `- ${oneLine(s, 900)}`).join('\n');
 const bgBullets = (list) => list.map((s) => `- ${bgLine(s, 900)}`).join('\n');
 const numbered = (list) => list.map((s, i) => `${i + 1}. ${oneLine(s, 900)}`).join('\n');
 
+// Where the result of one handoff shows in the dashboard. Built only from the server's own loopback address and the
+// handoff id, never from anything in a feed or a receipt.
+export function dashboardLink(baseUrl, id) {
+  const m = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/.exec(String(baseUrl || '').replace(/\/$/, ''));
+  return m && /^h-[0-9a-f]{12}$/.test(id) ? `${m[0]}/#${id}` : '';
+}
+
+// How the agent signs off. The person is in a terminal at that point, and every terminal that these agents run in
+// turns a bare web address into something clickable, whichever agent printed it. So the next steps are given as
+// addresses, and the last line leads back to the dashboard, where the steps a terminal cannot link have buttons.
+function closingSection(dashboardUrl) {
+  if (!dashboardUrl) return '';
+  return `
+## Last thing you say
+
+After writing the receipt, end with a short closing message so the person can carry on with one click from this terminal:
+
+- List each "yourTurn" step in one line. If its place is a web page, print the full https:// address on a line of its own right under it. Print it bare: no markdown link, no brackets or quotes, no full stop after it, never shortened.
+- A step in an OS Settings pane or on a browser-internal page (chrome://, about:) cannot be a link in a terminal. Name the path in words and say the dashboard has a button for it.
+- Finish with exactly this, as the last two lines:
+
+Results, and buttons for anything left to do:
+${dashboardUrl}
+`;
+}
+
 /** The prompt for one incident. Pure: same inputs, same text (apart from the id and paths passed in). */
-export function buildHandoffPrompt({ id, incident, playbooks, agentId, receiptPath }) {
+export function buildHandoffPrompt({ id, incident, playbooks, agentId, receiptPath, dashboardUrl = '' }) {
   const chosen = (incident.playbooks || []).map((pid) => playbooks.find((p) => p.id === pid)).filter(Boolean);
   const sources = (incident.sources || []).map((s) => s.url).filter((u) => /^https?:\/\//.test(u)).slice(0, 5);
   const packages = (incident.packages || []).map((p) => `${p.ecosystem}:${p.name}`);
@@ -263,7 +289,7 @@ The person reads this on a small card in a dashboard, between other things. Writ
 }
 
 Use "clean" if nothing needed attention, "findings" if something did and is not fixed yet, "fixed" if everything you found was fixed with the person's approval, and "needs-you" if what remains can only be done by the person.
-` : ''}`.replace(CONTROL, '');
+${closingSection(dashboardUrl)}` : ''}`.replace(CONTROL, '');
 }
 
 
@@ -271,7 +297,7 @@ Use "clean" if nothing needed attention, "findings" if something did and is not 
  * The short version of a handoff, for the person about to approve it: why, what the agent will do, what it will not.
  * Shown in the terminal right above "Press Enter". Built from the same playbooks as the prompt, so it cannot drift.
  */
-export function buildHandoffSummary({ incident, playbooks, agentLabel = 'your agent' }) {
+export function buildHandoffSummary({ incident, playbooks, agentLabel = 'your agent', dashboardUrl = '' }) {
   const chosen = (incident.playbooks || []).map((pid) => playbooks.find((p) => p.id === pid)).filter(Boolean);
   const steps = chosen.reduce((n, p) => n + p.investigate.length, 0);
   const pages = chosen.reduce((n, p) => n + (p.humanSteps || []).length, 0);
@@ -287,7 +313,8 @@ export function buildHandoffSummary({ incident, playbooks, agentLabel = 'your ag
     row('Changes', fixes ? 'Nothing unless you say yes to a specific fix it proposes.' : 'Nothing. It only reports.'),
     row('Secrets', 'It reports where a secret is, never its value.'),
     ...(pages ? [row('You', `${pages} step${pages === 1 ? ' is' : 's are'} yours to do; it will walk you through ${pages === 1 ? 'it' : 'them'}.`)] : []),
-    row('After', `${oneLine(agentLabel, 40)} writes a short receipt and the dashboard shows the result.`)
+    row('After', `${oneLine(agentLabel, 40)} writes a short receipt and the dashboard shows the result.`),
+    ...(dashboardUrl ? [row('Results', dashboardUrl)] : [])
   ];
   return `${lines.join('\n')}\n`.replace(CONTROL, '');
 }
@@ -549,18 +576,19 @@ export function launchPlan({ agentPath, agentArgs = [], promptPath, summaryPath 
  * Create a handoff for one incident: write the prompt, and if asked and possible, open a terminal with the agent ready.
  * The agent does not start until the person presses Enter there, and then runs in its normal ask-first mode.
  */
-export async function createHandoff({ incident, playbooks, agentId, launch = false, spawnFn = spawn, findBin = findOnPath, now = new Date() }) {
+export async function createHandoff({ incident, playbooks, agentId, launch = false, spawnFn = spawn, findBin = findOnPath, now = new Date(), baseUrl = '' }) {
   const agent = AGENTS.find((a) => a.id === agentId);
   if (!agent) throw new Error('unknown agent');
   const id = `h-${sha1(`${incident.id}|${agentId}|${now.toISOString()}|${Math.random()}`).slice(0, 12)}`;
   const receiptPath = receiptPathFor(id);
-  const prompt = buildHandoffPrompt({ id, incident, playbooks, agentId, receiptPath });
+  const dashboardUrl = dashboardLink(baseUrl, id);
+  const prompt = buildHandoffPrompt({ id, incident, playbooks, agentId, receiptPath, dashboardUrl });
 
   const meta = {
     id, incidentId: incident.id, incidentTitle: incident.title, agent: agent.id, agentLabel: agent.label,
     playbooks: incident.playbooks || [], createdAt: now.toISOString(), launched: false
   };
-  const summary = buildHandoffSummary({ incident, playbooks, agentLabel: agent.label });
+  const summary = buildHandoffSummary({ incident, playbooks, agentLabel: agent.label, dashboardUrl });
   const dir = await saveHandoffFiles(id, { 'prompt.md': prompt, 'summary.txt': summary, 'handoff.json': JSON.stringify(meta, null, 2) });
   const promptPath = path.join(dir, 'prompt.md');
 
@@ -588,7 +616,7 @@ export async function createHandoff({ incident, playbooks, agentId, launch = fal
 const findingLine = (s, max = 400) => oneLine(s, max).replace(/<\/(finding)>/gi, '<\\/$1>');
 
 /** Prompt for fixing one specific finding from an earlier receipt. Strictly ask-first and scoped to that finding. */
-export function buildFixPrompt({ id, sourceHandoff, finding, agentId, receiptPath }) {
+export function buildFixPrompt({ id, sourceHandoff, finding, agentId, receiptPath, dashboardUrl = '' }) {
   const settingHint = finding.openText || (finding.settings || []).map((s) => `${s.osLabel}: ${s.text}`).join('; ');
   return `# BlastRadius remediation ${id}
 
@@ -633,11 +661,11 @@ ${receiptPath}
 }
 
 Use "fixed" if you applied and verified the fix with the person's approval, "clean" if the finding was already resolved, "needs-you" if the person still needs to flip a GUI/account setting, and "findings" if the person decided not to change it.
-`.replace(CONTROL, '');
+${closingSection(dashboardUrl)}`.replace(CONTROL, '');
 }
 
 /** Short TL;DR shown right above "Press Enter" for a single-finding fix handoff. */
-export function buildFixSummary({ finding, agentLabel = 'your agent' }) {
+export function buildFixSummary({ finding, agentLabel = 'your agent', dashboardUrl = '' }) {
   const row = (k, v) => `  ${`${k}:`.padEnd(10)}${v}`;
   const lines = [
     '  TL;DR',
@@ -646,21 +674,23 @@ export function buildFixSummary({ finding, agentLabel = 'your agent' }) {
     row('Process', 'Inspects current state first, shows the exact change, and waits for your yes.'),
     row('Scope', 'Only this one finding on this machine. Nothing else is touched.'),
     row('Secrets', 'It reports where a secret is, never its value.'),
-    row('After', `${oneLine(agentLabel, 40)} verifies the change and writes a short receipt back to the dashboard.`)
+    row('After', `${oneLine(agentLabel, 40)} verifies the change and writes a short receipt back to the dashboard.`),
+    ...(dashboardUrl ? [row('Results', dashboardUrl)] : [])
   ];
   return `${lines.join('\n')}\n`.replace(CONTROL, '');
 }
 
 /** Create a focused remediation handoff for one finding from an earlier receipt. */
 export async function createFixHandoff({
-  sourceHandoff, attentionIndex, finding, agentId, launch = false, spawnFn = spawn, findBin = findOnPath, now = new Date()
+  sourceHandoff, attentionIndex, finding, agentId, launch = false, spawnFn = spawn, findBin = findOnPath, now = new Date(), baseUrl = ''
 }) {
   const agent = AGENTS.find((a) => a.id === agentId);
   if (!agent) throw new Error('unknown agent');
   const id = `h-${sha1(`fix|${sourceHandoff.id}|${attentionIndex}|${agentId}|${now.toISOString()}|${Math.random()}`).slice(0, 12)}`;
   const receiptPath = receiptPathFor(id);
-  const prompt = buildFixPrompt({ id, sourceHandoff, finding, agentId, receiptPath });
-  const summary = buildFixSummary({ finding, agentLabel: agent.label });
+  const dashboardUrl = dashboardLink(baseUrl, id);
+  const prompt = buildFixPrompt({ id, sourceHandoff, finding, agentId, receiptPath, dashboardUrl });
+  const summary = buildFixSummary({ finding, agentLabel: agent.label, dashboardUrl });
 
   const meta = {
     id,

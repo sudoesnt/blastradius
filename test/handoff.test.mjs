@@ -355,6 +355,28 @@ test('the TL;DR says why, what, and what will not happen, and sits right above t
   assert.equal(await fs.readFile(path.join(path.dirname(out.promptPath), 'summary.txt'), 'utf8'), out.summary);
 });
 
+test('the agent signs off with clickable addresses and a link back to this handoff in the dashboard', async () => {
+  const { dashboardLink } = await import('../src/handoff.mjs');
+  assert.equal(dashboardLink('http://127.0.0.1:3377', 'h-aaaaaaaaaaaa'), 'http://127.0.0.1:3377/#h-aaaaaaaaaaaa');
+  assert.equal(dashboardLink('http://evil.example:3377', 'h-aaaaaaaaaaaa'), '', 'only this machine');
+  assert.equal(dashboardLink('http://127.0.0.1:3377', 'h-aaaaaaaaaaaa?x=<script>'), '', 'only a handoff id');
+  assert.equal(dashboardLink('', 'h-aaaaaaaaaaaa'), '');
+
+  // Through the server: the link carries the port the server is really on and the new handoff's own id.
+  const res = await post('/api/handoff', { incidentId: incident.id, hours: 168, agent: 'antigravity', launch: false });
+  assert.equal(res.status, 201);
+  const link = `http://127.0.0.1:${port}/#${res.json.id}`;
+  assert.ok(res.json.prompt.includes('## Last thing you say'));
+  assert.ok(res.json.prompt.trimEnd().endsWith(link), 'the dashboard link is the last line of the prompt');
+  assert.ok(res.json.prompt.includes('Print it bare'), 'addresses are printed so any terminal can link them');
+  const summary = await fs.readFile(path.join(path.dirname(res.json.promptPath), 'summary.txt'), 'utf8');
+  assert.ok(summary.includes(link), 'the link is also on screen before the agent starts');
+
+  // Without a dashboard (the demo, or a prompt built directly) there is nothing to link to and no sign-off section.
+  const bare = buildHandoffPrompt({ id: 'h-aaaaaaaaaaaa', incident, playbooks, agentId: 'claude', receiptPath: '/tmp/r.json' });
+  assert.ok(!bare.includes('Last thing you say'));
+});
+
 // ---------- OS settings and single-finding remediation ----------
 
 test('OS settings paths in receipts match the allowlist with OS awareness and never drop unmatched text', () => {

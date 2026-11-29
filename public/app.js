@@ -1546,7 +1546,7 @@ function renderCheckups() {
     const shown = state.shownPrompts[id];
     const label = STATIC ? 'Copy prompt' : agent ? `Run with ${agent.label}` : 'Run';
     const last = done ? `Last run ${fmtRelative(done.receiptAt)}` : 'Not run yet';
-    return `<div class="checkup">
+    return `<div class="checkup" data-checkup="${esc(id)}">
         <div class="checkup-top">
           <div>
             <div class="checkup-title">${esc(p.title)}</div>
@@ -1713,9 +1713,39 @@ els.saveProfileBtn.addEventListener('click', async () => {
   }
 });
 
+// A link from the agent's terminal (…/#h-<id>) lands on the result of that handoff: its findings are opened, the
+// story is unfolded if it had been put away, and the page scrolls there.
+function showHandoffFromLink() {
+  const id = (window.location.hash || '').slice(1);
+  if (!/^h-[0-9a-f]{12}$/.test(id)) return;
+  const h = state.handoffs.find((x) => x.id === id);
+  if (!h) return;
+  const parentId = h.kind === 'fix' ? h.fixes?.handoffId : h.id;
+  const parent = state.handoffs.find((x) => x.id === parentId) || h;
+  const keys = h.kind === 'fix'
+    ? [findingKey(parentId, h.fixes?.attentionIndex)]
+    : (parent.receipt?.attention || []).map((_a, i) => findingKey(parentId, i));
+  keys.forEach((k) => state.openFindings.add(k));
+  state.showAllMachine = true;
+  state.showDealt = true;
+  state.openedLow.add(parent.incidentId);
+  if (state.verdictFilter !== 'ATTENTION') setVerdictFilter('ATTENTION'); else renderIncidents();
+  const attr = (v) => String(v).replace(/["\\]/g, '');
+  const target = keys.map((k) => document.querySelector(`.machine-panel details[data-finding-key="${attr(k)}"]`)).find(Boolean)
+    || document.querySelector(`#incidentList article[data-id="${attr(parent.incidentId)}"]`)
+    || document.querySelector(`[data-checkup="${attr(parent.incidentId)}"]`);
+  if (!target) return;
+  target.classList.add('linked-to');
+  target.scrollIntoView({ block: 'start' });
+}
+
 // Boot
 await Promise.all([loadPresetsAndProfile(), loadState(), loadAgentsAndHandoffs()]);
 await loadDigest(168);
+if (!STATIC) {
+  showHandoffFromLink();
+  window.addEventListener?.('hashchange', showHandoffFromLink);
+}
 if (!STATIC && state.handoffs.some((h) => !h.receipt)) startHandoffPolling();
 if (!STATIC) {
   try {
