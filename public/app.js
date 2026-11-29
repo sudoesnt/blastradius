@@ -128,7 +128,7 @@ function verdictMeta(v) {
 }
 
 const PRIOR_ERA = {
-  FRONT_PAGE: { label: '2021 headline', cls: 'badge-era-front', tip: 'Adjusted for breach inflation: in 2021, before breaches were weekly news, this would have led the news for days. A judgement.' },
+  FRONT_PAGE: { onCard: true, label: '2021 headline', cls: 'badge-era-front', tip: 'Adjusted for breach inflation: in 2021, before breaches were weekly news, this would have led the news for days. A judgement.' },
   NOTABLE: { label: 'Bigger in 2021', cls: 'badge-era-notable', tip: 'Adjusted for breach inflation: in 2021 this would have been widely talked about in security circles. A judgement.' }
 };
 
@@ -472,7 +472,7 @@ function compactCardHtml(inc, vm) {
           <div class="badges">
             <span class="badge ${vm.cls}">${esc(vm.label)}</span>
             ${inc.isKev ? '<span class="badge badge-violet">KEV</span>' : ''}
-            ${PRIOR_ERA[inc.priorEra] ? `<span class="badge ${PRIOR_ERA[inc.priorEra].cls}" title="${esc(inc.priorEraWhy || PRIOR_ERA[inc.priorEra].tip)}">${esc(PRIOR_ERA[inc.priorEra].label)}</span>` : ''}
+            ${PRIOR_ERA[inc.priorEra]?.onCard ? `<span class="badge ${PRIOR_ERA[inc.priorEra].cls}" title="${esc(inc.priorEraWhy || PRIOR_ERA[inc.priorEra].tip)}">${esc(PRIOR_ERA[inc.priorEra].label)}</span>` : ''}
           </div>
           <span class="compact-title">${esc(inc.title)}</span>
           <button class="expand-btn" data-open-low="${esc(inc.id)}">Open</button>
@@ -568,7 +568,8 @@ function renderIncidents() {
     const angleText = inc.roleAngle || inc.customerAngle || '';
     // A judgement about how this would have landed before breaches were weekly news. Routine stories say nothing.
     const era = PRIOR_ERA[inc.priorEra];
-    const eraBadge = era ? `<span class="badge ${era.cls}" title="${esc(`${era.tip}${inc.priorEraWhy ? ` ${inc.priorEraWhy}` : ''}`)}">${esc(era.label)}</span>` : '';
+    // Only the top level earns a badge on the card: a mark on a third of the page would stop meaning anything.
+    const eraBadge = era?.onCard ? `<span class="badge ${era.cls}" title="${esc(`${era.tip}${inc.priorEraWhy ? ` ${inc.priorEraWhy}` : ''}`)}">${esc(era.label)}</span>` : '';
     const newBadge = inc.isNew ? `<span class="badge badge-green">NEW</span>` : '';
     const srcCount = `${Number(inc.corroborationCount)} independent source${inc.corroborationCount === 1 ? '' : 's'}`;
 
