@@ -818,3 +818,7 @@ details.fine > summary { list-style-position: inside; }
 .finding-turns .turn { border-top: none; padding: 3px 0; }
 .machine-more { margin: 8px 0 2px; background: transparent; border: none; padding: 0; color: var(--cyan); font-size: 12.5px; font-weight: 700; cursor: pointer; }
 .machine-more:hover { text-decoration: underline; }
+
+/* How a story would have landed before breach fatigue. Routine stories carry no badge. */
+.badge-era-front { background: #f8fafc; color: #0b1220; border: 1px solid #f8fafc; }
+.badge-era-notable { background: transparent; color: #e2e8f0; border: 1px solid #94a3b8; }

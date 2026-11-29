@@ -305,6 +305,9 @@ export function renderMarkdownDigest(digest) {
       lines.push(`- **What happened (${BASIS_LABEL[inc.rootCauseBasis] || 'inferred'}):** ${mdText(inc.tldrRootCause)}`);
       if (inc.evidenceQuote) lines.push(`- **Source says:** “${mdText(inc.evidenceQuote)}”`);
       lines.push(`- **Could this happen to me?** ${mdText(inc.couldThisHappenToMe)}`);
+      if (inc.priorEra === 'FRONT_PAGE' || inc.priorEra === 'NOTABLE') {
+        lines.push(`- **${inc.priorEra === 'FRONT_PAGE' ? 'Once front-page news' : 'Once a bigger story'} (a judgement):** ${mdText(inc.priorEraWhy || 'It would have stood out a few years ago.')}`);
+      }
       if (inc.inventory?.checked) {
         lines.push(`- **Inventory:** ${inc.inventory.matches.length ? `MATCH — ${mdText(inc.inventory.matches.join(', '))}` : inc.inventory.conclusive === false ? 'not found, but the scan was incomplete so it is not ruled out' : 'no match in scanned inventory'}`);
       }
