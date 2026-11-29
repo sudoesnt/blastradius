@@ -95,7 +95,8 @@ test('the dashboard runs read-only against plain files', async () => {
   globalThis.__demoRequests = requested;
 
   assert.equal((dom.html('incidentList').match(/<article/g) || []).length, 1);
-  assert.match(dom.el('briefingTitle').textContent, /Last 7 Days/);
+  assert.match(dom.el('briefingEyebrow').textContent, /Last 7 Days/);
+  assert.match(dom.el('briefingTitle').textContent, /Nothing urgent|need(s)? you today|Nothing needs you/, 'the headline says what to do, not how much there is');
   assert.equal(dom.el('demoBanner').classList.contains('hidden'), false, 'the demo says it is a demo');
   assert.equal(dom.el('demoSnapshotDate').textContent, '2026-11-27');
   for (const id of ['refreshBtn', 'applyRoleBtn', 'saveProfileBtn', 'roleTitleInput', 'engineSelect']) {

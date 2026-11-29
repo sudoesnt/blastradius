@@ -67,12 +67,12 @@ export const OS_SETTINGS = [
   {
     id: 'win-installed-apps', platform: 'win32', osLabel: 'Windows', label: 'Installed apps',
     uri: 'ms-settings:appsfeatures',
-    openRe: /\bsettings\s*(?:>|->|→)\s*apps\s*(?:>|->|→)\s*installed\s+apps\b|ms-settings:appsfeatures/i
+    openRe: /(?:^|\bwindows\s+)settings\s*(?:>|->|→)\s*apps\s*(?:>|->|→)\s*installed\s+apps\b|ms-settings:appsfeatures/i
   },
   {
     id: 'win-startup', platform: 'win32', osLabel: 'Windows', label: 'Startup apps',
     uri: 'ms-settings:startupapps',
-    openRe: /\bsettings\s*(?:>|->|→)\s*apps\s*(?:>|->|→)\s*startup\b|ms-settings:startupapps/i,
+    openRe: /(?:^|\bwindows\s+)settings\s*(?:>|->|→)\s*apps\s*(?:>|->|→)\s*startup\b|ms-settings:startupapps/i,
     hintRe: /CurrentVersion\\Run\b|Start Menu\\Programs\\Startup/i
   },
   {
@@ -88,19 +88,25 @@ export const OS_SETTINGS = [
   {
     id: 'win-network', platform: 'win32', osLabel: 'Windows', label: 'Network & internet',
     uri: 'ms-settings:network',
-    openRe: /\bsettings\s*(?:>|->|→)\s*network\b|ms-settings:network/i
+    openRe: /(?:^|\bwindows\s+)settings\s*(?:>|->|→)\s*network\b|ms-settings:network/i
   }
 ];
+
+// A macOS pane only matches text that names System Settings itself. Other apps have a "Privacy & Security" or
+// "Login items" page of their own (Firefox, for one), and a button that opened the macOS pane for those would mislead.
+// Windows patterns carry their own anchor: "Settings > ..." at the start of the text, or "Windows Settings > ...".
+const MAC_SETTINGS_ANCHOR = /\bsystem\s+(?:settings|preferences)\b|\bcom\.apple\.[\w.-]*settings/i;
 
 /** Match an open-location string (or, as a fallback on findings without `open`, high-precision hints) to OS_SETTINGS. */
 export function matchSystemSettings(text, { platform = process.platform, allowHints = false } = {}) {
   const raw = oneLine(text, 600);
   if (!raw) return [];
   const hits = [];
+  const namesMacSettings = MAC_SETTINGS_ANCHOR.test(raw);
   for (const s of OS_SETTINGS) {
     const matched = allowHints
       ? Boolean(s.hintRe && s.platform === platform && s.hintRe.test(raw))
-      : s.openRe.test(raw);
+      : (s.platform !== 'darwin' || namesMacSettings) && s.openRe.test(raw);
     if (matched) {
       hits.push({
         id: s.id,
@@ -326,6 +332,16 @@ const openables = (s) => [...new Set((String(s || '').match(OPENABLE_ALL) || [])
 // "Open https://x and confirm you recognise the keys" -> "Confirm you recognise the keys". The pages become buttons,
 // so the step can lead with what the person actually has to do there.
 const ACTION = /\b(confirm|check|verify|look for|review|make sure|scan|decide|remove|compare)\b/i;
+// A command the person may copy and run. Joining its lines would change what it does ("rm a" then "rm -rf ~" becomes
+// one rm of everything), and so would cutting it short, so a command with a line break, a control or text-direction
+// character, or more than 260 characters is dropped whole rather than repaired.
+const UNSAFE_COMMAND = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]/;
+export function safeCommand(v) {
+  if (typeof v !== 'string') return '';
+  const c = v.trim();
+  return c && c.length <= 260 && !UNSAFE_COMMAND.test(c) ? c : '';
+}
+
 function leadWithAction(text) {
   if (!/^open\s/i.test(text)) return text;
   const firstPage = text.match(OPENABLE);
@@ -369,7 +385,7 @@ export function sanitizeReceipt(raw, id, { platform = process.platform } = {}) {
       ? matchSystemSettings(rawOpen, { platform, allowHints: false })
       : matchSystemSettings(`${title} ${detail} ${where}`, { platform, allowHints: true });
     const openText = rawOpen && !opens.length && !settings.length ? oneLine(rawOpen, 140) : '';
-    const command = typeof f.command === 'string' ? oneLine(f.command, 260) : '';
+    const command = safeCommand(f.command);
     const item = { title, detail, where };
     if (opens.length) item.opens = opens;
     if (settings.length) item.settings = settings;

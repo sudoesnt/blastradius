@@ -760,3 +760,61 @@ details.fine > summary { list-style-position: inside; }
 .compact-title { flex: 1; min-width: 0; font-size: 13.5px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .compact-row .expand-btn { flex: none; }
 @media (max-width: 640px) { .compact-row { flex-wrap: wrap; } .compact-title { white-space: normal; flex-basis: 100%; order: 3; } }
+
+/* --- an opening view that says what to do, not how much there is --- */
+.eyebrow { color: var(--text-muted); text-transform: uppercase; }
+.briefing-card h2 { font-size: 26px; line-height: 1.2; margin-top: 5px; }
+.briefing-card { padding: 20px 22px 14px; }
+.exec-summary { margin: 8px 0 14px; }
+
+/* The verdict tiles are filters, so they read as a quiet row of filters rather than a scoreboard. */
+.kpi-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.kpi { flex-direction: row; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 999px; background: transparent; }
+.kpi-label { font-size: 11.5px; text-transform: none; letter-spacing: 0; font-weight: 600; }
+.kpi-value { font-size: 12px; font-weight: 700; }
+.kpi-sub { display: none; }
+.kpi.active-filter { box-shadow: none; background: var(--cyan-bg); border-color: var(--cyan-border); }
+.kpi.active-filter .kpi-label { color: var(--text); }
+
+.digest-about { margin-top: 10px; }
+.digest-about > summary, .cause-filter > summary, .role-details > summary { cursor: pointer; font-size: 12px; color: var(--text-muted); width: fit-content; }
+.digest-about > summary:hover, .cause-filter > summary:hover, .role-details > summary:hover { color: var(--text-dim); }
+.digest-about[open] > summary, .cause-filter[open] > summary { margin-bottom: 8px; }
+.role-details { margin-bottom: 12px; }
+.role-details > summary strong { color: var(--text-dim); font-weight: 600; }
+.role-details[open] > summary { margin-bottom: 8px; }
+.role-details .role-bar { margin-bottom: 0; }
+.role-change { color: var(--cyan); margin-left: 6px; }
+
+.focus-label { margin: 6px 2px -2px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-dim); }
+.incident-list > .focus-label:first-child { margin-top: 0; }
+
+/* The card to start with: larger, lit, with its hand-off button as the one obvious thing to press. */
+.incident-lead { border-color: var(--amber-border); border-left-width: 5px; background: linear-gradient(180deg, rgba(245, 158, 11, 0.07), var(--surface) 130px); padding-top: 16px; padding-bottom: 14px; }
+.incident-lead.verdict-ACT_NOW { border-color: var(--red-border); border-left-color: var(--red); background: linear-gradient(180deg, rgba(244, 63, 94, 0.11), var(--surface) 150px); box-shadow: 0 0 0 1px var(--red-border); }
+.incident-lead .inc-title { font-size: 21px; line-height: 1.25; }
+.incident-lead .tldr-me { font-size: 14.5px; }
+.incident-lead .handoff-btn { font-size: 14px; padding: 8px 16px; }
+.covers-note { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); cursor: help; width: fit-content; }
+
+.machine-panel { background: var(--surface); border: 1px solid var(--amber-border); border-radius: 12px; padding: 14px 16px 10px; }
+.machine-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.machine-h h3 { margin: 0; font-size: 17px; letter-spacing: -0.01em; color: #f8fafc; }
+.machine-count { font-size: 12px; font-weight: 700; color: var(--amber); }
+.machine-sub { margin: 4px 0 10px; font-size: 13px; color: var(--text-dim); max-width: 760px; }
+.machine-part { margin: 10px 0 2px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); }
+.machine-turns .turn { border-top-color: var(--border); }
+.machine-turns .machine-part + .turn { border-top: none; }
+.machine-turns .lockdown-src { display: block; margin: -2px 0 6px 25px; }
+.machine-panel .finding { padding: 9px 0 7px; }
+.machine-panel .finding > summary { font-size: 14.5px; }
+.machine-foot { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; color: var(--green); }
+
+.receipt-h-found { color: var(--amber); }
+.receipt-explain { margin: 3px 0 6px; font-size: 12px; color: var(--text-dim); }
+.pill-turn { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-border); }
+.finding-from { color: var(--text-muted); font-size: 11.5px !important; }
+.finding-turns { margin: 6px 0 2px 16px; }
+.finding-turns .turn { border-top: none; padding: 3px 0; }
+.machine-more { margin: 8px 0 2px; background: transparent; border: none; padding: 0; color: var(--cyan); font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.machine-more:hover { text-decoration: underline; }

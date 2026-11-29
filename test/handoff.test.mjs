@@ -378,7 +378,10 @@ test('OS settings paths in receipts match the allowlist with OS awareness and ne
         where: '~/Library/LaunchAgents/old.plist',
         open: 'System Settings > General > Login Items & Extensions',
         command: 'rm ~/Library/LaunchAgents/old.plist\nrm -rf /'
-      }
+      },
+      { title: 'Stale docker-machine agent', detail: 'Target is gone.', command: '  launchctl bootout gui/501/com.docker.machine  ' },
+      { title: 'Text direction trick', detail: 'd', command: 'echo safe \u202e ; rm -rf ~' },
+      { title: 'Very long command', detail: 'd', command: `echo ${'a'.repeat(300)}` }
     ]
   }, id, { platform: 'darwin' });
 
@@ -393,10 +396,31 @@ test('OS settings paths in receipts match the allowlist with OS awareness and ne
   assert.equal(r.attention[0].settings[0].id, 'mac-sharing');
   assert.equal(r.attention[0].settings[0].canOpen, true);
 
-  // Explicit `open` and `command` are sanitised (newlines collapsed, bounded single line).
+  // A command is kept only if it is already one safe line. Joining lines would turn two commands into one `rm` of
+  // everything, so a multi-line, direction-tricked or over-long command is dropped whole, never repaired or cut.
   assert.equal(r.attention[1].settings[0].id, 'mac-login-items');
-  assert.ok(!r.attention[1].command.includes('\n'), 'command stays single-line plain text');
-  assert.ok(r.attention[1].command.startsWith('rm ~/Library/LaunchAgents/old.plist'));
+  assert.equal(r.attention[1].command, undefined, 'a multi-line command is dropped, not flattened');
+  assert.equal(r.attention[2].command, 'launchctl bootout gui/501/com.docker.machine');
+  assert.equal(r.attention[3].command, undefined);
+  assert.equal(r.attention[4].command, undefined);
+
+  // Another app's settings page with the same name as a macOS pane does not get a macOS button.
+  const other = sanitizeReceipt({
+    handoffId: id, result: 'needs-you', summary: 's',
+    yourTurn: [
+      { do: 'Clear saved logins', open: 'Firefox Settings > Privacy & Security' },
+      { do: 'Review login items in 1Password and remove old ones' },
+      { do: 'Check limits', open: 'Docker Desktop > Settings > Network' },
+      { do: 'Allow the app', open: 'System Settings > Privacy & Security' },
+      { do: 'Open Windows Settings > Apps > Startup and switch off the updater' }
+    ]
+  }, id, { platform: 'darwin' });
+  assert.equal(other.yourTurn[0].settings, undefined);
+  assert.equal(other.yourTurn[0].openText, 'Firefox Settings > Privacy & Security');
+  assert.equal(other.yourTurn[1].settings, undefined);
+  assert.equal(other.yourTurn[2].settings, undefined);
+  assert.equal(other.yourTurn[3].settings[0].id, 'mac-privacy-security');
+  assert.equal(other.yourTurn[4].settings[0].id, 'win-startup');
   assert.equal(matchSystemSettings('Settings > Apps > Installed apps', { platform: 'win32' })[0].canOpen, true);
 });
 
