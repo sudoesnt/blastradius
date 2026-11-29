@@ -46,6 +46,7 @@ const els = {
   kpiBriefLabel: document.getElementById('kpiBriefLabel'),
   kpiNA: document.getElementById('kpiNA'),
   kpiKev: document.getElementById('kpiKev'),
+  kpiHeadline: document.getElementById('kpiHeadline'),
   bucketChips: document.getElementById('bucketChips'),
   incidentList: document.getElementById('incidentList'),
   lockdownList: document.getElementById('lockdownList'),
@@ -244,7 +245,7 @@ async function loadDigest(hours = state.hours) {
     els.executiveSummary.textContent = err.message;
     els.briefingMeta.innerHTML = '';
     els.digestNotice.classList.add('hidden');
-    for (const el of [els.kpiAttention, els.kpiAll, els.kpiActNow, els.kpiWatch, els.kpiCustomer, els.kpiNA, els.kpiKev]) el.textContent = '—';
+    for (const el of [els.kpiAttention, els.kpiAll, els.kpiActNow, els.kpiWatch, els.kpiCustomer, els.kpiNA, els.kpiKev, els.kpiHeadline]) el.textContent = '—';
     els.bucketChips.innerHTML = '';
     els.lockdownList.innerHTML = '';
     els.checklistProgress.textContent = '';
@@ -387,11 +388,17 @@ function getFilteredIncidents() {
 function filterIncidents(verdictFilter) {
   const all = state.digest?.incidents || [];
   const q = state.search.trim().toLowerCase();
-  return all.filter((inc) => {
+  // Where briefs are listed, the ones that would once have been headlines come first: with dozens of talking points,
+  // those are the ones worth reading. The digest's own order is kept within each level.
+  const eraFirst = ['CUSTOMER_BRIEF', 'HEADLINE_ONLY', 'ALL'].includes(verdictFilter);
+  const eraRank = (inc) => (inc.priorEra === 'FRONT_PAGE' ? 0 : inc.priorEra === 'NOTABLE' ? 1 : 2);
+  const verdictRank = (inc) => (verdictFilter === 'ALL' && isPriority(inc) ? 0 : 1);
+  const matched = all.filter((inc) => {
     if (verdictFilter === 'KEV_ONLY' && !inc.isKev) return false;
+    if (verdictFilter === 'HEADLINE_ONLY' && inc.priorEra !== 'FRONT_PAGE') return false;
     // A search from the default view looks everywhere: hiding a match because it is only a brief would make search lie.
     if (verdictFilter === 'ATTENTION' && !q && !isPriority(inc)) return false;
-    if (!['ALL', 'KEV_ONLY', 'ATTENTION'].includes(verdictFilter) && inc.verdict !== verdictFilter) return false;
+    if (!['ALL', 'KEV_ONLY', 'HEADLINE_ONLY', 'ATTENTION'].includes(verdictFilter) && inc.verdict !== verdictFilter) return false;
     if (state.bucketFilter !== 'ALL' && inc.rootCauseBucket !== state.bucketFilter) return false;
     if (q) {
       const hay = [
@@ -412,6 +419,12 @@ function filterIncidents(verdictFilter) {
     }
     return true;
   });
+  if (!eraFirst) return matched;
+  // In the full list, what needs you still comes before any brief, however large the story.
+  return matched
+    .map((inc, i) => ({ inc, i }))
+    .sort((a, b) => verdictRank(a.inc) - verdictRank(b.inc) || (verdictRank(a.inc) ? eraRank(a.inc) - eraRank(b.inc) : 0) || a.i - b.i)
+    .map((x) => x.inc);
 }
 
 function updateCounts() {
@@ -424,6 +437,7 @@ function updateCounts() {
   els.kpiCustomer.textContent = n('CUSTOMER_BRIEF');
   els.kpiNA.textContent = n('NOT_APPLICABLE');
   els.kpiKev.textContent = all.filter((i) => i.isKev).length;
+  els.kpiHeadline.textContent = all.filter((i) => i.priorEra === 'FRONT_PAGE').length;
 }
 
 // Switch tile, from a tile click or from the "show everything" bar.
@@ -439,8 +453,9 @@ function tuckedBarHtml() {
   const hidden = filterIncidents('ALL').filter((i) => !isPriority(i));
   if (!hidden.length) return '';
   const count = (v) => hidden.filter((i) => i.verdict === v).length;
+  const headlines = hidden.filter((i) => i.verdict === 'CUSTOMER_BRIEF' && i.priorEra === 'FRONT_PAGE').length;
   const parts = [
-    count('CUSTOMER_BRIEF') ? `${count('CUSTOMER_BRIEF')} ${briefLabel().toLowerCase()}` : '',
+    count('CUSTOMER_BRIEF') ? `${count('CUSTOMER_BRIEF')} ${briefLabel().toLowerCase()}${headlines ? ` (${headlines} would have been a 2021 headline)` : ''}` : '',
     count('NOT_APPLICABLE') ? `${count('NOT_APPLICABLE')} skip` : '',
     count('UNANALYZED') ? `${count('UNANALYZED')} not analysed` : ''
   ].filter(Boolean).join(' · ');
