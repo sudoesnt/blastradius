@@ -831,3 +831,6 @@ details.fine > summary { list-style-position: inside; }
 .meta-actions { display: inline-flex; align-items: center; gap: 8px; }
 .skip-btn { color: var(--text-muted); border-color: var(--border); }
 .skip-btn:hover { color: var(--text); }
+
+/* Where a link from the agent's terminal lands. */
+.linked-to { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 8px; scroll-margin-top: 84px; }
