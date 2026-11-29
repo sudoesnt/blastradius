@@ -6,6 +6,8 @@ const state = {
   viewMode: 'tldr', // 'tldr' | 'detailed'
   verdictFilter: 'ATTENTION', // the page opens on Act Now + Watch
   openedLow: new Set(),
+  showAllWatch: false,
+  showAllMachine: false,
   bucketFilter: 'ALL',
   search: '',
   expandedIds: new Set(),
@@ -29,6 +31,8 @@ const els = {
   roleStackInput: document.getElementById('roleStackInput'),
   applyRoleBtn: document.getElementById('applyRoleBtn'),
   briefingTitle: document.getElementById('briefingTitle'),
+  briefingEyebrow: document.getElementById('briefingEyebrow'),
+  roleSummary: document.getElementById('roleSummary'),
   briefingMeta: document.getElementById('briefingMeta'),
   digestNotice: document.getElementById('digestNotice'),
   demoBanner: document.getElementById('demoBanner'),
@@ -231,13 +235,14 @@ async function loadDigest(hours = state.hours) {
     syncWindowPills();
     const label = hours === 168 ? '7-day' : `${hours}h`;
     els.briefingTitle.textContent = `No ${label} digest yet`;
+    els.briefingEyebrow.textContent = 'Your digest';
     els.executiveSummary.textContent = err.message;
     els.briefingMeta.innerHTML = '';
     els.digestNotice.classList.add('hidden');
     for (const el of [els.kpiAttention, els.kpiAll, els.kpiActNow, els.kpiWatch, els.kpiCustomer, els.kpiNA, els.kpiKev]) el.textContent = '—';
     els.bucketChips.innerHTML = '';
     els.lockdownList.innerHTML = '';
-    els.checklistProgress.textContent = '0/0';
+    els.checklistProgress.textContent = '';
     els.rootCauseBars.innerHTML = '';
     els.rootCauseTotal.textContent = '';
     els.incidentList.innerHTML = STATIC
@@ -258,7 +263,8 @@ function renderAll() {
 
   const windowLabel = d.hours === 168 ? 'Last 7 Days' : `Last ${d.hours}h`;
   const roleName = d.roleTitle || 'Security Pro';
-  els.briefingTitle.textContent = `${windowLabel} · Tailored for ${roleName}`;
+  els.briefingEyebrow.textContent = `${windowLabel} · for ${roleName}`;
+  els.roleSummary.textContent = roleName;
   els.executiveSummary.textContent = d.executiveSummary || '';
 
   const st = d.stats;
@@ -314,6 +320,59 @@ function renderBucketChips() {
 // What needs you comes first: Act Now is the critical tier and Watch is the high tier. The page opens on those two.
 // Customer Brief, Skip and anything not analysed are tucked away, one click from view, never gone.
 const isPriority = (inc) => inc.verdict === 'ACT_NOW' || inc.verdict === 'WATCH_HARDEN';
+
+// The newest finished check for an incident or checkup, if there is one.
+function latestCheckFor(incidentId) {
+  return state.handoffs.find((h) => h.incidentId === incidentId && h.kind !== 'fix' && h.receipt);
+}
+
+const MAX_PICKS = 3;
+
+// What the page opens on. Act Now is always shown in full. Watch is cut down to the few checks worth running:
+// stories that the same reviewed check already covers are folded under the first one, and a story whose check has
+// come back steps aside. Nothing is dropped; the rest is one click away, with a count.
+function focusPlan() {
+  const all = state.digest?.incidents || [];
+  const act = all.filter((i) => i.verdict === 'ACT_NOW');
+  const watch = all.filter((i) => i.verdict === 'WATCH_HARDEN');
+  const checked = watch.filter((i) => latestCheckFor(i.id));
+  const fresh = watch.filter((i) => !checked.includes(i));
+
+  const picks = [];
+  const covered = new Set(act.flatMap((i) => i.playbooks || []));
+  for (const inc of fresh) {
+    if (picks.length >= MAX_PICKS) break;
+    const books = inc.playbooks || [];
+    if (!books.length || books.every((b) => covered.has(b))) continue;
+    picks.push(inc);
+    books.forEach((b) => covered.add(b));
+  }
+  // Fewer distinct checks than slots: fill with the next stories in rank order.
+  for (const inc of fresh) {
+    if (picks.length >= MAX_PICKS) break;
+    if (!picks.includes(inc) && !(inc.playbooks || []).some((b) => covered.has(b))) picks.push(inc);
+  }
+
+  // Each remaining story is credited to the first shown card whose check covers it.
+  const shown = [...act, ...picks];
+  const covers = new Map(shown.map((i) => [i.id, []]));
+  const rest = fresh.filter((i) => !picks.includes(i));
+  let coveredCount = 0;
+  for (const inc of rest) {
+    const owner = shown.find((s) => (s.playbooks || []).some((b) => (inc.playbooks || []).includes(b)));
+    if (owner) { covers.get(owner.id).push(inc); coveredCount++; }
+  }
+  return { act, picks, rest: [...rest, ...checked], covers, coveredCount, checkedCount: checked.length };
+}
+
+function headlineFor(plan) {
+  const things = (n) => `${n} thing${n === 1 ? '' : 's'}`;
+  const left = machineItems().open.length + openTurns().filter((x) => !x.done).length;
+  if (plan.act.length) return `${things(plan.act.length)} need${plan.act.length === 1 ? 's' : ''} you today`;
+  if (plan.picks.length) return `Nothing urgent. ${plan.picks.length === 1 ? 'One check is' : `${plan.picks.length} checks are`} worth running.`;
+  if (left) return `Nothing urgent. ${things(left)} left to finish on your machine.`;
+  return 'Nothing needs you right now.';
+}
 
 function getFilteredIncidents() {
   return filterIncidents(state.verdictFilter);
@@ -417,19 +476,57 @@ function compactCardHtml(inc, vm) {
 
 function renderIncidents() {
   renderCheckups();
+  const plan = focusPlan();
+  els.briefingTitle.textContent = headlineFor(plan);
   const list = getFilteredIncidents();
+  const focus = state.verdictFilter === 'ATTENTION' && !state.search.trim() && state.bucketFilter === 'ALL';
   if (!list.length) {
     const nothing = state.verdictFilter === 'ATTENTION' && !state.search.trim()
       ? 'Nothing needs you right now. No Act Now or Watch items match.'
       : 'No incidents match the current filter.';
-    els.incidentList.innerHTML = `<div class="empty-state">${nothing}</div>${tuckedBarHtml()}`;
+    els.incidentList.innerHTML = `${focus ? machinePanelHtml() : ''}<div class="empty-state">${nothing}</div>${tuckedBarHtml()}`;
     wireScopeButtons();
+    wireCopyButtons(els.incidentList);
+    wireRemediationActions(els.incidentList);
+    wireActionBoxes(els.incidentList);
     return;
+  }
+
+  // The opening view is a short sequence, not a list: what to start with, what is left over on this machine, then
+  // the next couple of checks. Every other view lists what its filter matched.
+  let seq = list.map((inc) => ({ inc }));
+  if (focus) {
+    const label = (text) => ({ html: `<div class="focus-label">${esc(text)}</div>` });
+    const card = (inc, lead) => ({ inc, lead, covers: plan.covers.get(inc.id) || [] });
+    const lead = plan.act.length ? plan.act : plan.picks.slice(0, 1);
+    const next = plan.act.length ? plan.picks : plan.picks.slice(1);
+    const more = plan.rest.length;
+    const moreParts = [
+      plan.coveredCount ? `${plan.coveredCount} covered by the check${plan.coveredCount === 1 && lead.length + next.length === 1 ? '' : 's'} above` : '',
+      plan.checkedCount ? `${plan.checkedCount} already checked` : ''
+    ].filter(Boolean).join(' · ');
+    seq = [
+      ...(lead.length ? [label(plan.act.length ? 'Act now' : 'Start here')] : []),
+      ...lead.map((inc) => card(inc, true)),
+      { html: machinePanelHtml() },
+      ...(next.length ? [label(plan.act.length ? 'Worth a look after that' : 'Then these')] : []),
+      ...next.map((inc) => card(inc, false)),
+      ...(more ? [{ html: `<button class="tucked-bar" data-toggle-watch>
+          <span><strong>${more} more to watch</strong>${moreParts ? `: ${esc(moreParts)}` : ''}</span>
+          <span class="tucked-go">${state.showAllWatch ? 'Show fewer' : 'Show them'}</span>
+        </button>` }] : []),
+      ...(state.showAllWatch ? plan.rest.map((inc) => card(inc, false)) : [])
+    ];
   }
 
   // Compact rows only where the two kinds are mixed: the full list and search results.
   const mixed = state.verdictFilter === 'ALL' || state.verdictFilter === 'KEV_ONLY' || (state.verdictFilter === 'ATTENTION' && state.search.trim());
-  els.incidentList.innerHTML = list.map((inc) => {
+  els.incidentList.innerHTML = seq.map((entry) => {
+    if (entry.html !== undefined) return entry.html;
+    const { inc } = entry;
+    const coversHtml = entry.covers?.length
+      ? `<p class="covers-note" title="${esc(entry.covers.map((c) => c.title).join('\n'))}">The same check also covers ${entry.covers.length} similar stor${entry.covers.length === 1 ? 'y' : 'ies'} from this week.</p>`
+      : '';
     const vm = verdictMeta(inc.verdict);
     if (mixed && !isPriority(inc) && inc.verdict !== 'UNANALYZED' && !state.openedLow.has(inc.id)) return compactCardHtml(inc, vm);
     const expanded = state.viewMode === 'detailed' || state.expandedIds.has(inc.id);
@@ -492,7 +589,7 @@ function renderIncidents() {
       : '';
 
     return `
-      <article class="incident-card verdict-${esc(inc.verdict)}" data-id="${esc(inc.id)}">
+      <article class="incident-card verdict-${esc(inc.verdict)}${entry.lead ? ' incident-lead' : ''}" data-id="${esc(inc.id)}">
         <div class="inc-top">
           <div class="badges">
             <span class="badge ${vm.cls}">${esc(vm.label)}</span>
@@ -521,6 +618,7 @@ function renderIncidents() {
           ${inlineActionsHtml}
           ${handoffHtml}
         </div>
+        ${coversHtml}
 
         <div class="inc-meta-row">
           <span><strong>Surface:</strong> ${esc(inc.attackSurface)}</span>
@@ -561,6 +659,12 @@ function renderIncidents() {
       </article>`;
   }).join('') + tuckedBarHtml();
   wireScopeButtons();
+  els.incidentList.querySelectorAll('[data-toggle-watch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.showAllWatch = !state.showAllWatch;
+      renderIncidents();
+    });
+  });
 
   els.incidentList.querySelectorAll('[data-toggle-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -587,21 +691,24 @@ function renderIncidents() {
     btn.addEventListener('click', () => staticHandOff(btn.dataset.handoffShow, true));
   });
 
-  els.incidentList.querySelectorAll('input[data-action-key]').forEach((cb) => {
+  wireActionBoxes(els.incidentList);
+}
+
+function wireActionBoxes(root) {
+  root.querySelectorAll('input[data-action-key]').forEach((cb) => {
     cb.addEventListener('change', (e) => toggleAction(cb.dataset.actionKey, e.target.checked));
   });
 }
 
+// The side checklist follows the opening view: the manual checks for the stories in front of you, not for every
+// Watch item in the window.
 function renderLockdownChecklist() {
-  const items = state.digest?.topLockdownChecklist || [];
+  const plan = focusPlan();
+  const inFocus = new Set([...plan.act, ...plan.picks].map((i) => i.id));
+  const items = (state.digest?.topLockdownChecklist || []).filter((item) => inFocus.has(item.incidentId));
   if (!items.length) {
-    els.checklistProgress.textContent = '0/0';
-    els.lockdownList.innerHTML = needListHtml() || `<div class="mono-dim">Nothing urgent to lock down in this window.</div>`;
-    els.lockdownList.querySelectorAll('input[data-action-key]').forEach((cb) => {
-      cb.addEventListener('change', (e) => toggleAction(cb.dataset.actionKey, e.target.checked));
-    });
-    wireCopyButtons(els.lockdownList);
-    wireRemediationActions(els.lockdownList);
+    els.checklistProgress.textContent = '';
+    els.lockdownList.innerHTML = `<div class="mono-dim">Nothing to tick off by hand right now.</div>`;
     return;
   }
 
@@ -621,12 +728,8 @@ function renderLockdownChecklist() {
   }).join('');
 
   els.checklistProgress.textContent = `${done}/${items.length} done`;
-  els.lockdownList.innerHTML = needListHtml() + (html || '<div class="mono-dim">Nothing critical or high to check.</div>');
-  wireCopyButtons(els.lockdownList);
-  wireRemediationActions(els.lockdownList);
-  els.lockdownList.querySelectorAll('input[data-action-key]').forEach((cb) => {
-    cb.addEventListener('change', (e) => toggleAction(cb.dataset.actionKey, e.target.checked));
-  });
+  els.lockdownList.innerHTML = html;
+  wireActionBoxes(els.lockdownList);
 }
 
 function renderRootCauseBars() {
@@ -797,18 +900,81 @@ const turnKey = (handoffId, i) => `turn::${handoffId}::${i}`;
 const keepKey = (handoffId, i) => `keep::${handoffId}::${i}`;
 const findingKey = (handoffId, i) => `${handoffId}::${i}`;
 
-// Steps the agent left for the person, across every receipt for incidents in this digest.
-function openTurns() {
-  const out = [];
+const receiptTurns = (h) => h.receipt.yourTurn.map((t, i) => ({ t, key: turnKey(h.id, i), done: Boolean(state.checkedActions[turnKey(h.id, i)]) }));
+
+// Everything a check left for the person: its own steps, plus the steps left by the newest fix of each finding.
+// A fix that ends with "now switch this off in Settings" is still the person's to finish, so it must not get lost.
+function allTurns(h) {
+  const fromFixes = h.receipt.attention.flatMap((_a, i) => {
+    const fix = fixHandoffsFor(h.id, i).find((x) => x.receipt);
+    return fix ? receiptTurns(fix) : [];
+  });
+  return [...receiptTurns(h), ...fromFixes];
+}
+
+// The newest finished check for each incident or checkup. A finding about this machine stays true after its story
+// has left the digest window, so these are not limited to the incidents on screen.
+function latestChecks() {
   const seen = new Set();
-  for (const h of state.handoffs) {
-    if (h.kind === 'fix' || !h.receipt || seen.has(h.incidentId)) continue;
+  return state.handoffs.filter((h) => {
+    if (h.kind === 'fix' || !h.receipt || seen.has(h.incidentId)) return false;
     seen.add(h.incidentId);
-    const inc = (state.digest?.incidents || []).find((i) => i.id === h.incidentId);
-    if (!inc) continue;
-    h.receipt.yourTurn.forEach((t, i) => out.push({ key: turnKey(h.id, i), turn: t, incident: inc, done: Boolean(state.checkedActions[turnKey(h.id, i)]) }));
-  }
-  return out;
+    return true;
+  });
+}
+
+function checkTitle(h) {
+  const inc = (state.digest?.incidents || []).find((i) => i.id === h.incidentId);
+  const book = state.playbooks.find((p) => checkupId(p.id) === h.incidentId);
+  return inc?.title || (book ? `Checkup: ${book.title}` : '') || h.incidentTitle || 'an earlier check';
+}
+
+// Steps the agent left for the person, across every finished check.
+function openTurns() {
+  return latestChecks().flatMap((h) => allTurns(h).map((x) => ({ key: x.key, turn: x.t, from: checkTitle(h), done: x.done })));
+}
+
+// Findings across every finished check, split by whether they still need the person.
+function machineItems() {
+  const items = latestChecks().flatMap((h) => h.receipt.attention.map((a, i) => ({ h, a, i, st: findingStatus(h.id, i) })));
+  const order = { turn: 0, open: 1, fixing: 2 };
+  return {
+    open: items.filter((x) => x.st.kind in order).sort((x, y) => order[x.st.kind] - order[y.st.kind]),
+    fixed: items.filter((x) => x.st.kind === 'fixed').length,
+    kept: items.filter((x) => x.st.kind === 'kept').length
+  };
+}
+
+// What checks have turned up on this machine, gathered in one place near the top. These are easy to miss when they
+// sit at the bottom of the card for whichever story happened to prompt the check.
+function machinePanelHtml() {
+  const { open, fixed, kept } = machineItems();
+  const turns = openTurns().filter((x) => !x.done);
+  if (!open.length && !turns.length) return '';
+  const total = open.length + turns.length;
+  // A long backlog is shown a few at a time, so the list reads as something to start on rather than a wall.
+  const CAP = 4;
+  const hidden = state.showAllMachine ? 0 : Math.max(0, turns.length - CAP) + Math.max(0, open.length - CAP);
+  const someTurns = state.showAllMachine ? turns : turns.slice(0, CAP);
+  const someOpen = state.showAllMachine ? open : open.slice(0, CAP);
+  const tally = [fixed ? `${fixed} fixed so far` : '', kept ? `${kept} kept as is` : ''].filter(Boolean).join(' · ');
+  return `<section class="machine-panel">
+      <div class="machine-h">
+        <h3>Found on your machine</h3>
+        <span class="machine-count">${total} to finish</span>
+      </div>
+      <p class="machine-sub">Weak spots your agent found on this machine while it was checking. They are not tied to one news story, and they are yours to close: fix each one, or keep it on purpose.</p>
+      ${turns.length ? `<div class="machine-turns">
+        <div class="machine-part">Only you can do ${turns.length === 1 ? 'this' : 'these'}</div>
+        ${someTurns.map((x) => `${renderTurn(x.key, x.turn, false)}<span class="lockdown-src">${esc(x.from.slice(0, 90))}</span>`).join('')}
+      </div>` : ''}
+      ${open.length ? `<div class="machine-findings">
+        ${turns.length ? '<div class="machine-part">Fix or keep</div>' : ''}
+        ${someOpen.map(({ h, a, i, st }) => renderFinding(h, a, i, st, checkTitle(h))).join('')}
+      </div>` : ''}
+      ${hidden || (state.showAllMachine && total > CAP) ? `<button class="machine-more" data-toggle-machine>${hidden ? `Show ${hidden} more` : 'Show fewer'}</button>` : ''}
+      ${tally ? `<div class="machine-foot">${esc(tally)}</div>` : ''}
+    </section>`;
 }
 
 function openButton(open) {
@@ -856,13 +1022,18 @@ function findingStatus(parentId, idx) {
   const done = fixes.find((x) => x.receipt);
   const running = fixes.find((x) => !x.receipt && Date.now() - Date.parse(x.createdAt) < 45 * 60000
     && (!done || Date.parse(x.createdAt) > Date.parse(done.createdAt)));
-  if (done && ['fixed', 'clean'].includes(done.receipt.result)) return { kind: 'fixed', fix: done };
-  if (state.checkedActions[keepKey(parentId, idx)]) return { kind: 'kept', fix: done };
-  if (running) return { kind: 'fixing', fix: running };
-  return { kind: 'open', fix: done };
+  const turns = done ? receiptTurns(done) : [];
+  if (done && ['fixed', 'clean'].includes(done.receipt.result)) return { kind: 'fixed', fix: done, turns };
+  if (state.checkedActions[keepKey(parentId, idx)]) return { kind: 'kept', fix: done, turns };
+  if (running) return { kind: 'fixing', fix: running, turns };
+  // The agent did its part and left the last step to the person: open until they tick it off, done after that.
+  if (done && done.receipt.result === 'needs-you' && turns.length) {
+    return { kind: turns.some((x) => !x.done) ? 'turn' : 'fixed', fix: done, turns };
+  }
+  return { kind: 'open', fix: done, turns };
 }
 
-function renderFinding(h, a, i, st) {
+function renderFinding(h, a, i, st, from = '') {
   const fk = findingKey(h.id, i);
   const kk = keepKey(h.id, i);
   const isOpen = state.openFindings.has(fk);
@@ -870,7 +1041,8 @@ function renderFinding(h, a, i, st) {
   const note = state.fixNotes[fk];
 
   let pill = '';
-  if (st.kind === 'fixed') pill = '<span class="finding-pill pill-fixed">Fixed</span>';
+  if (st.kind === 'fixed') pill = `<span class="finding-pill pill-fixed">${st.fix?.receipt?.result === 'fixed' ? 'Fixed' : 'Done'}</span>`;
+  else if (st.kind === 'turn') pill = '<span class="finding-pill pill-turn">Your step</span>';
   else if (st.kind === 'fixing') pill = '<span class="finding-pill pill-fixing"><span class="spinner"></span> Fixing</span>';
   else if (st.kind === 'kept') pill = '<span class="finding-pill pill-kept">Kept as is</span>';
 
@@ -886,18 +1058,31 @@ function renderFinding(h, a, i, st) {
     ...(a.openText ? [`<span class="setting-chip">${esc(a.openText)}</span>`] : [])
   ].filter(Boolean);
 
+  // An earlier fix attempt that did not close this out is said plainly, with what the agent reported.
+  const earlier = st.fix?.receipt && (st.kind === 'open' || st.kind === 'kept')
+    ? `<p class="finding-note">${esc(st.fix.agentLabel || 'Your agent')} looked at this ${esc(fmtRelative(st.fix.receiptAt))}${st.fix.receipt.summary ? `: ${richText(st.fix.receipt.summary)}` : ' and left it as it was.'}</p>`
+    : '';
+  const turnsHtml = (st.turns || []).map((x) => renderTurn(x.key, x.t, x.done)).join('');
+
   let actionsHtml = '';
-  if (st.kind === 'open') {
+  if (st.kind === 'turn') {
+    const who = esc(st.fix?.agentLabel || 'Your agent');
+    actionsHtml = `${st.fix.receipt.summary ? `<p class="finding-note">${who} did its part: ${richText(st.fix.receipt.summary)}</p>` : ''}
+      <div class="finding-turns">${turnsHtml}</div>
+      <div class="finding-actions">
+        <button class="keep-btn" data-keep-key="${esc(kk)}" data-keep-val="1" title="Accept this as intentional so it stops flagging.">Keep as is</button>
+      </div>`;
+  } else if (st.kind === 'open') {
     const fixTip = agent?.canLaunch
       ? `Opens a terminal with ${agent.label} focused on this one finding. Nothing runs until you press Enter, and it asks before changing anything.`
       : `Copies a focused remediation prompt for ${agent?.label || 'your agent'}.`;
-    actionsHtml = `<div class="finding-actions">
-        ${!STATIC && agent ? `<button class="fix-btn" data-fix-handoff="${esc(h.id)}" data-fix-index="${i}" data-launch="1" title="${esc(fixTip)}">Fix with ${esc(agent.label)}</button>` : ''}
+    actionsHtml = `${earlier}<div class="finding-actions">
+        ${!STATIC && agent ? `<button class="fix-btn" data-fix-handoff="${esc(h.id)}" data-fix-index="${i}" data-launch="1" title="${esc(fixTip)}">${st.fix?.receipt ? 'Try again' : 'Fix'} with ${esc(agent.label)}</button>` : ''}
         ${targets.join('')}
         <button class="keep-btn" data-keep-key="${esc(kk)}" data-keep-val="1" title="Accept this as intentional so it stops flagging.">Keep as is</button>
       </div>`;
   } else if (st.kind === 'kept') {
-    actionsHtml = `<div class="finding-actions">
+    actionsHtml = `${earlier}<div class="finding-actions">
         ${targets.join('')}
         <button class="keep-btn" data-keep-key="${esc(kk)}" data-keep-val="0">Reopen</button>
       </div>`;
@@ -912,7 +1097,8 @@ function renderFinding(h, a, i, st) {
   } else if (st.kind === 'fixed') {
     const who = esc(st.fix?.agentLabel || 'your agent');
     const summary = st.fix?.receipt?.summary;
-    actionsHtml = summary ? `<p class="finding-resolved">Fixed by ${who}: ${richText(summary)}</p>` : `<p class="finding-resolved">Fixed by ${who}.</p>`;
+    const verb = st.fix?.receipt?.result === 'fixed' ? 'Fixed by' : 'Closed out with';
+    actionsHtml = `<p class="finding-resolved">${verb} ${who}${summary ? `: ${richText(summary)}` : '.'}</p>${turnsHtml ? `<div class="finding-turns">${turnsHtml}</div>` : ''}`;
   }
 
   return `
@@ -920,7 +1106,8 @@ function renderFinding(h, a, i, st) {
             <summary><span class="finding-title">${richText(a.title)}</span>${pill}</summary>
             ${a.detail ? `<p>${richText(a.detail)}</p>` : ''}
             ${a.where ? `<p class="finding-where">Where: ${esc(a.where)}</p>` : ''}
-            ${cmdHtml}
+            ${from ? `<p class="finding-from">Found while checking: ${esc(from.slice(0, 90))}</p>` : ''}
+            ${st.kind === 'fixed' ? '' : cmdHtml}
             ${actionsHtml}
             ${note ? `<p class="handoff-status finding-note">${esc(note)}</p>` : ''}
           </details>`;
@@ -932,10 +1119,10 @@ function receiptLine(h) {
     return `<div class="receipt receipt-waiting"><span class="spinner"></span><span class="receipt-waiting-text">${h.launched ? `Handed to ${who}` : `Prompt made for ${who}`} (${esc(fmtRelative(h.createdAt))}). ${h.launched ? 'Press Enter in its terminal window if you have not yet. ' : ''}The result will appear here.</span>${!STATIC ? `<button class="keep-btn" data-cancel-handoff="${esc(h.id)}" data-cancel-incident="${esc(h.incidentId)}">Cancel</button>` : ''}</div>`;
   }
   const r = h.receipt;
-  const turns = r.yourTurn.map((t, i) => ({ t, key: turnKey(h.id, i), done: Boolean(state.checkedActions[turnKey(h.id, i)]) }));
+  const turns = allTurns(h);
   const left = turns.filter((x) => !x.done).length;
   const items = r.attention.map((a, i) => ({ a, i, st: findingStatus(h.id, i) }));
-  const openCount = items.filter((x) => x.st.kind === 'open' || x.st.kind === 'fixing').length;
+  const openCount = items.filter((x) => ['open', 'fixing', 'turn'].includes(x.st.kind)).length;
   const fixedCount = items.filter((x) => x.st.kind === 'fixed').length;
   const keptCount = items.filter((x) => x.st.kind === 'kept').length;
 
@@ -944,7 +1131,7 @@ function receiptLine(h) {
   let headline = 'All clear';
   if (openCount) {
     tone = 'attention';
-    headline = `${openCount} thing${openCount === 1 ? '' : 's'} need${openCount === 1 ? 's' : ''} a decision`;
+    headline = `${openCount} thing${openCount === 1 ? '' : 's'} found on your machine to fix or keep`;
     if (left) headline += ` · ${left} quick step${left === 1 ? '' : 's'} for you`;
   } else if (left) {
     tone = 'turn';
@@ -963,7 +1150,8 @@ function receiptLine(h) {
 
   const attentionHtml = r.attention.length ? `
       <div class="receipt-section">
-        <div class="receipt-h"><span>Needs a decision</span><span class="receipt-count">${esc(countLabel)}</span></div>
+        <div class="receipt-h receipt-h-found"><span>Found on your machine</span><span class="receipt-count">${esc(countLabel)}</span></div>
+        <p class="receipt-explain">What your agent turned up while checking, whether or not it is part of this story. Fix each one, or keep it on purpose.</p>
         ${items.map(({ a, i, st }) => renderFinding(h, a, i, st)).join('')}
       </div>` : '';
 
@@ -990,7 +1178,7 @@ function renderNeedBlock(inc) {
   if (!h) return '';
   const r = h.receipt;
   const who = esc(h.agentLabel || 'your agent');
-  const turns = r.yourTurn.map((t, i) => ({ t, key: turnKey(h.id, i), done: Boolean(state.checkedActions[turnKey(h.id, i)]) }));
+  const turns = allTurns(h);
   const left = turns.filter((x) => !x.done).length;
   const childChanges = state.handoffs
     .filter((x) => x.kind === 'fix' && x.fixes?.handoffId === h.id && x.receipt)
@@ -998,11 +1186,11 @@ function renderNeedBlock(inc) {
   const allChanges = [...r.changes, ...childChanges];
   const openFindings = r.attention.filter((_a, i) => {
     const k = findingStatus(h.id, i).kind;
-    return k === 'open' || k === 'fixing';
+    return k === 'open' || k === 'fixing' || k === 'turn';
   }).length;
 
   const nothing = openFindings
-    ? `Nothing yet. It found ${openFindings} thing${openFindings === 1 ? '' : 's'} that need${openFindings === 1 ? 's' : ''} your decision first (see below).`
+    ? `Nothing yet. It found ${openFindings} thing${openFindings === 1 ? '' : 's'} on your machine for you to fix or keep (see below).`
     : 'Nothing needed fixing.';
   const fixedHtml = allChanges.length
     ? `<ul class="fixed-list">${allChanges.map((c) => `<li>${richText(c.what)}${c.approvedByPerson ? ' <span class="need-count">you approved this</span>' : ''}</li>`).join('')}</ul>`
@@ -1025,15 +1213,6 @@ function renderNeedBlock(inc) {
         </div>
         ${needHtml}
       </div>
-    </div>`;
-}
-
-function needListHtml() {
-  const open = openTurns().filter((x) => !x.done);
-  if (!open.length) return '';
-  return `<div class="need need-side">
-      <div class="need-h"><span class="need-title">You need to do this</span><span class="need-count">${open.length} left</span></div>
-      ${open.map((x) => `${renderTurn(x.key, x.turn, false)}<span class="lockdown-src">${esc(x.incident.title.slice(0, 68))}</span>`).join('')}
     </div>`;
 }
 
@@ -1110,8 +1289,9 @@ async function cancelPendingHandoff(id, { fixKey = '', incidentId = '' } = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id })
     });
-    if (fixKey) delete state.fixNotes[fixKey];
-    if (incidentId) delete state.handoffNotes[incidentId];
+    const said = 'Cancelled. If its terminal window is still open, close it without pressing Enter.';
+    if (fixKey) state.fixNotes[fixKey] = said;
+    if (incidentId) state.handoffNotes[incidentId] = said;
     await refreshHandoffs();
     renderIncidents();
   } catch (err) {
@@ -1136,6 +1316,12 @@ function wireRemediationActions(root) {
   });
   root.querySelectorAll('[data-keep-key]').forEach((btn) => {
     btn.addEventListener('click', () => toggleAction(btn.dataset.keepKey, btn.dataset.keepVal === '1'));
+  });
+  root.querySelectorAll('[data-toggle-machine]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.showAllMachine = !state.showAllMachine;
+      renderIncidents();
+    });
   });
   root.querySelectorAll('details[data-finding-key]').forEach((el) => {
     el.addEventListener('toggle', () => {
@@ -1300,9 +1486,7 @@ function renderCheckups() {
   els.checkupList.querySelectorAll('[data-handoff-show]').forEach((btn) => {
     btn.addEventListener('click', () => staticHandOff(btn.dataset.handoffShow, true));
   });
-  els.checkupList.querySelectorAll('input[data-action-key]').forEach((cb) => {
-    cb.addEventListener('change', (e) => toggleAction(cb.dataset.actionKey, e.target.checked));
-  });
+  wireActionBoxes(els.checkupList);
   wireCopyButtons(els.checkupList);
   wireRemediationActions(els.checkupList);
 }

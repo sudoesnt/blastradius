@@ -51,7 +51,9 @@
   </div>
 
   <main class="container">
-    <!-- Role Tailor Bar -->
+    <!-- Role tailoring: set once, so it stays folded away -->
+    <details class="role-details">
+    <summary>Tailored for <strong id="roleSummary">your role</strong> <span class="role-change">Change</span></summary>
     <section class="role-bar">
       <div class="role-field role-preset-wrap">
         <label for="rolePresetSelect">Preset Role</label>
@@ -69,22 +71,22 @@
         <button id="applyRoleBtn" class="btn btn-secondary">Tailor &amp; Refresh</button>
       </div>
     </section>
+    </details>
 
     <!-- Executive Briefing Strip -->
     <section class="briefing-card">
       <div class="briefing-head">
         <div>
-          <span class="eyebrow">60-SECOND TL;DR ROLLUP</span>
+          <span class="eyebrow" id="briefingEyebrow">Your digest</span>
           <h2 id="briefingTitle">Loading latest digest...</h2>
         </div>
-        <div class="briefing-meta" id="briefingMeta"></div>
       </div>
       <p id="executiveSummary" class="exec-summary"></p>
       <div id="digestNotice" class="digest-notice hidden" role="status"></div>
 
       <div class="kpi-grid" id="kpiGrid">
         <button class="kpi kpi-attention active-filter" data-verdict="ATTENTION">
-          <span class="kpi-label">Needs you</span>
+          <span class="kpi-label">For you</span>
           <span class="kpi-value" id="kpiAttention">—</span>
           <span class="kpi-sub">Act Now + Watch</span>
         </button>
@@ -119,6 +121,10 @@
           <span class="kpi-sub">Including tucked away</span>
         </button>
       </div>
+      <details class="digest-about">
+        <summary>About this digest</summary>
+        <div class="briefing-meta" id="briefingMeta"></div>
+      </details>
     </section>
 
     <!-- Main Two-Column Grid -->
@@ -136,7 +142,10 @@
               <select id="agentSelect" class="select-input"></select>
             </label>
           </div>
-          <div class="bucket-chips" id="bucketChips"></div>
+          <details class="cause-filter">
+            <summary>Filter by how they got in</summary>
+            <div class="bucket-chips" id="bucketChips"></div>
+          </details>
         </div>
 
         <div id="incidentList" class="incident-list"></div>
@@ -146,10 +155,10 @@
         <!-- Immediate Lockdown Checklist -->
         <div class="panel">
           <div class="panel-head">
-            <h3>Do This Today</h3>
-            <span class="badge badge-red" id="checklistProgress">0/0</span>
+            <h3>Checks to do by hand</h3>
+            <span class="badge badge-muted" id="checklistProgress"></span>
           </div>
-          <p class="panel-sub">Concrete checks rolled up from <strong>Act Now</strong> &amp; <strong>Watch</strong>.</p>
+          <p class="panel-sub">For the stories in front of you, if you would rather look yourself than hand them to an agent.</p>
           <div id="lockdownList" class="lockdown-list"></div>
         </div>
 
