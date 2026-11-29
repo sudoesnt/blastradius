@@ -128,8 +128,8 @@ function verdictMeta(v) {
 }
 
 const PRIOR_ERA = {
-  FRONT_PAGE: { label: 'Once front-page news', cls: 'badge-era-front', tip: 'A judgement: a few years ago, before breaches were weekly news, this would have led the news for days.' },
-  NOTABLE: { label: 'Once a bigger story', cls: 'badge-era-notable', tip: 'A judgement: a few years ago this would have been widely talked about in security circles.' }
+  FRONT_PAGE: { label: '2021 headline', cls: 'badge-era-front', tip: 'Adjusted for breach inflation: in 2021, before breaches were weekly news, this would have led the news for days. A judgement.' },
+  NOTABLE: { label: 'Bigger in 2021', cls: 'badge-era-notable', tip: 'Adjusted for breach inflation: in 2021 this would have been widely talked about in security circles. A judgement.' }
 };
 
 function severityBadge(s) {
@@ -653,7 +653,7 @@ function renderIncidents() {
           </div>` : ''}
           ${era && inc.priorEraWhy ? `
           <div class="detail-block">
-            <h4>${esc(era.label)}</h4>
+            <h4>Breach inflation: ${esc(era.label.toLowerCase())}</h4>
             <p>${esc(inc.priorEraWhy)} <span class="mono-dim">A judgement, not something the sources say.</span></p>
           </div>` : ''}
           ${inc.howItCouldHitYou ? `
